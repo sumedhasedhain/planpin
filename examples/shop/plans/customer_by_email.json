@@ -1,0 +1,18 @@
+{
+  "planpin": 1,
+  "query": "customer_by_email",
+  "engine": "sqlite",
+  "engine_version": "3.50.4",
+  "sql_sha256": "0a99affbfeadce34e811895c6c78e0a9665221f18d7b2a79bafad859c1de3104",
+  "plan": [
+    {
+      "kind": "search",
+      "table": "customers",
+      "index": "sqlite_autoindex_customers_1",
+      "terms": [
+        "email=?"
+      ],
+      "covering": true
+    }
+  ]
+}

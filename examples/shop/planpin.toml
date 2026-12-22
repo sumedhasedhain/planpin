@@ -1,0 +1,5 @@
+engine = "sqlite"
+schema = ["migrations/*.sql"]
+seed = ["seed.sql"]
+queries = ["queries/*.sql"]
+snapshots = "plans"

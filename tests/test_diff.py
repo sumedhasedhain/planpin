@@ -1,0 +1,276 @@
+import sqlite3
+
+import pytest
+
+from planpin import plan as p
+from planpin import postgres, sqlite
+from planpin.diff import IMPROVEMENT, REGRESSION, WARNING, Finding, compare
+from planpin.plan import Catalog, Node
+
+from .conftest import recording
+
+TABLES = """
+CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, city TEXT);
+CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT, day TEXT, total REAL);
+"""
+
+
+def change(sql: str, before: str, after: str, new_sql: str = "") -> list[Finding]:
+    """Findings when the schema goes from `before` to `after`, on real databases."""
+    databases = []
+    for script in (before, after):
+        connection = sqlite3.connect(":memory:")
+        connection.executescript(TABLES + script)
+        databases.append(connection)
+    old, new = databases
+    try:
+        return compare(
+            sqlite.explain(old, sql).plan,
+            sqlite.explain(new, new_sql or sql).plan,
+            "sqlite",
+            sqlite.read_catalog(new),
+            same_sql=not new_sql,
+        )
+    finally:
+        old.close()
+        new.close()
+
+
+def titles(findings: list[Finding]) -> list[tuple[str, str]]:
+    return [(finding.severity, finding.title) for finding in findings]
+
+
+def test_dropped_index() -> None:
+    (finding,) = change(
+        "SELECT * FROM orders o WHERE o.user_id = 1", "CREATE INDEX i ON orders(user_id);", ""
+    )
+    assert finding == Finding(
+        REGRESSION,
+        "orders: index i is no longer used; the whole table is read instead",
+        (
+            "Before: looks up rows of orders through index i (user_id=?).",
+            "Now:    reads every row of orders (full table scan).",
+            "Index i does not exist in the current schema. If a migration dropped or renamed it by "
+            "accident, put it back.",
+        ),
+    )
+
+
+def test_index_exists_but_the_query_defeats_it() -> None:
+    index = "CREATE INDEX i ON orders(user_id, day);"
+    (finding,) = change(
+        "SELECT total FROM orders WHERE user_id = 1",
+        index,
+        index,
+        "SELECT total FROM orders WHERE abs(user_id) = 1",
+    )
+    assert finding.severity == REGRESSION
+    assert "Index i still exists on orders (user_id, day)" in finding.details[2]
+    assert "query text changed too" in finding.details[2]
+
+
+def test_index_exists_with_other_columns() -> None:
+    (finding,) = change(
+        "SELECT total FROM orders WHERE user_id = 1",
+        "CREATE INDEX i ON orders(user_id);",
+        "CREATE INDEX i ON orders(status);",
+    )
+    assert "still exists on orders (status)" in finding.details[2]
+    assert "query text is unchanged" in finding.details[2]
+
+
+def test_new_sort() -> None:
+    findings = change(
+        "SELECT * FROM orders WHERE user_id = 1 ORDER BY day",
+        "CREATE INDEX i ON orders(user_id, day);",
+        "CREATE INDEX i ON orders(user_id);",
+    )
+    assert titles(findings) == [(REGRESSION, "new temporary B-tree for ORDER BY")]
+
+
+def test_partial_sort_becomes_full() -> None:
+    findings = change(
+        "SELECT * FROM orders ORDER BY day, total", "CREATE INDEX i ON orders(day);", ""
+    )
+    assert (
+        REGRESSION,
+        "new full temporary B-tree for ORDER BY: an index no longer delivers part of the order",
+    ) in titles(findings)
+
+
+def test_fewer_columns_narrow_the_search() -> None:
+    (finding,) = change(
+        "SELECT * FROM orders WHERE user_id = 1 AND status = 'x'",
+        "CREATE INDEX i ON orders(user_id, status);",
+        "CREATE INDEX i ON orders(user_id);",
+    )
+    assert finding.severity == REGRESSION
+    assert finding.title == "orders: index i narrows the search by fewer columns"
+    assert finding.details[2] == "No longer used to narrow the search: status=?."
+
+
+def test_search_becomes_walk_of_the_whole_index() -> None:
+    (finding,) = change(
+        "SELECT status FROM orders WHERE user_id = 1",
+        "CREATE INDEX i ON orders(user_id, status);",
+        "CREATE INDEX i ON orders(status, user_id);",
+    )
+    assert finding.severity == REGRESSION
+    assert "all of index i is read instead" in finding.title
+    assert "from end to end" in finding.details[1]
+
+
+def test_temporary_index() -> None:
+    findings = change(
+        "SELECT * FROM users u JOIN orders o ON o.total = u.city",
+        "CREATE INDEX i ON orders(total);",
+        "",
+    )
+    assert findings[0].severity == REGRESSION
+    assert "a temporary index is built on every run instead" in findings[0].title
+
+
+def test_or_that_collapses_into_one_scan_names_both_indexes() -> None:
+    findings = change(
+        "SELECT * FROM orders WHERE user_id = 1 OR day = 'x'",
+        "CREATE INDEX a ON orders(user_id); CREATE INDEX b ON orders(day);",
+        "CREATE INDEX a ON orders(user_id);",
+    )
+    regressions = [finding.title for finding in findings if finding.severity == REGRESSION]
+    assert regressions == [
+        "orders: index a is no longer used; the whole table is read instead",
+        "orders: index b is no longer used; the whole table is read instead",
+    ]
+
+
+def test_same_table_twice_is_not_hidden() -> None:
+    findings = change(
+        "SELECT * FROM orders a WHERE a.total = 1 AND a.day IN "
+        "(SELECT b.day FROM orders b WHERE b.user_id = 2)",
+        "CREATE INDEX i ON orders(user_id);",
+        "",
+    )
+    assert titles(findings)[0] == (
+        REGRESSION,
+        "orders: index i is no longer used; the whole table is read instead",
+    )
+
+
+@pytest.mark.parametrize(
+    ("sql", "before", "after", "title"),
+    [
+        (
+            "SELECT * FROM orders WHERE user_id = 1",
+            "CREATE INDEX old ON orders(user_id);",
+            "CREATE INDEX new ON orders(user_id);",
+            "orders: index new is used instead of index old",
+        ),
+        (
+            "SELECT status FROM orders WHERE user_id = 1",
+            "CREATE INDEX i ON orders(user_id, status);",
+            "CREATE INDEX i ON orders(user_id);",
+            "orders: index i no longer holds every column the query needs",
+        ),
+        (
+            "SELECT status FROM orders",
+            "CREATE INDEX i ON orders(status);",
+            "",
+            "orders: index i is no longer used; the table is read directly",
+        ),
+    ],
+)
+def test_harmless_changes_warn(sql: str, before: str, after: str, title: str) -> None:
+    assert titles(change(sql, before, after)) == [(WARNING, title)]
+
+
+def test_improvement() -> None:
+    findings = change(
+        "SELECT * FROM orders WHERE user_id = 1 ORDER BY day",
+        "",
+        "CREATE INDEX i ON orders(user_id, day);",
+    )
+    assert titles(findings) == [
+        (IMPROVEMENT, "orders: rows are now looked up through index i"),
+        (IMPROVEMENT, "the temporary B-tree for ORDER BY is no longer needed"),
+    ]
+
+
+def test_unique_constraint_index_is_explained() -> None:
+    (finding,) = change(
+        "SELECT * FROM users WHERE email = 'a'",
+        "",
+        "",
+        "SELECT * FROM users WHERE lower(email) = 'a'",
+    )
+    assert "made by SQLite for a UNIQUE or PRIMARY KEY constraint" in finding.title
+
+
+def test_primary_key_no_longer_used() -> None:
+    (finding,) = change(
+        "SELECT * FROM users WHERE id = 1", "", "", "SELECT * FROM users WHERE id + 0 = 1"
+    )
+    assert finding.title.startswith("users: the primary key is no longer used")
+
+
+def test_alias_change_alone_is_not_a_change() -> None:
+    index = "CREATE INDEX i ON orders(user_id);"
+    old, new = (f"SELECT * FROM orders {a} WHERE {a}.user_id = 1" for a in ("o", "x"))
+    assert change(old, index, index, new) == []
+
+
+def search(table: str, index: str) -> Node:
+    return Node(p.SEARCH, table, "", index, ("a=?",))
+
+
+def test_join_order() -> None:
+    a, b = search("a", "ia"), search("b", "ib")
+    (finding,) = compare((a, b), (b, a), "sqlite")
+    assert finding.severity == WARNING
+    assert finding.details == ("Before: a, b. Now: b, a.",)
+
+
+def test_new_table_scan_without_counterpart() -> None:
+    a = search("a", "ia")
+    (finding,) = compare((a,), (a, Node(p.FULL_SCAN, "b")), "sqlite")
+    assert (finding.severity, finding.title) == (REGRESSION, "b: new full table scan")
+
+
+def test_correlated_and_unknown_steps_warn() -> None:
+    step = Node(p.STEP, detail="CORRELATED SCALAR SUBQUERY")
+    (finding,) = compare((), (step, Node(p.UNKNOWN, detail="NEW THING")), "sqlite")
+    assert finding.severity == WARNING
+    assert "please report" in " ".join(finding.details)
+    assert "once for every outer row" in " ".join(finding.details)
+
+
+def test_every_difference_is_reported() -> None:
+    """compare() is empty only for equal plans, whatever pair of recorded plans it is given."""
+    for engine, name in (("sqlite", "sqlite-3.54.1"), ("postgres", "postgres-19.0")):
+        raw = recording(name)["plans"].values()
+        plans = [
+            sqlite.normalise(item, "", Catalog())
+            if engine == "sqlite"
+            else postgres.normalise(item)
+            for item in raw
+        ]
+        for old in plans:
+            for new in plans:
+                same = p.without_aliases(old) == p.without_aliases(new)
+                assert bool(compare(old, new, engine)) != same
+
+
+def test_postgres_wording() -> None:
+    plans = recording("postgres-19.0")["plans"]
+    old, new = postgres.normalise(plans["index_search"]), postgres.normalise(plans["init_plan"])
+    findings = compare(old, new[:1], "postgres", Catalog(index_tables={"users_pkey": "users"}))
+    assert findings[0].severity == REGRESSION
+    assert "PostgreSQL also prefers a full scan when the table is small" in findings[0].details[2]
+
+
+def test_postgres_sort_feeding_a_merge_join_only_warns() -> None:
+    scan = Node(p.INDEX_SCAN, "a", "", "ia")
+    sort = Node(p.SORT, detail="a.id", children=(scan,))
+    old = (Node(p.JOIN, detail="Hash Join (Inner)", children=(scan,)),)
+    new = (Node(p.JOIN, detail="Merge Join (Inner)", children=(sort,)),)
+    assert {finding.severity for finding in compare(old, new, "postgres")} == {WARNING}
+    assert compare((scan,), (sort,), "postgres")[0].title == "new sort by a.id"

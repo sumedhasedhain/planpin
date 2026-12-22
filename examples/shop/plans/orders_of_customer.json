@@ -1,0 +1,17 @@
+{
+  "planpin": 1,
+  "query": "orders_of_customer",
+  "engine": "sqlite",
+  "engine_version": "3.50.4",
+  "sql_sha256": "795b7db0227907a463fd7a098564b6e5e3f4ec4a6fb24b55ef5e13e63ecc153b",
+  "plan": [
+    {
+      "kind": "search",
+      "table": "orders",
+      "index": "idx_orders_customer",
+      "terms": [
+        "customer_id=?"
+      ]
+    }
+  ]
+}

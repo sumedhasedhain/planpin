@@ -1,0 +1,27 @@
+{
+  "planpin": 1,
+  "query": "open_orders_by_city",
+  "engine": "sqlite",
+  "engine_version": "3.50.4",
+  "sql_sha256": "5eeaa863c7f4d782b0cc28eee40033fab713b39229b7c6bd96514231c1dbcfff",
+  "plan": [
+    {
+      "kind": "search",
+      "table": "orders",
+      "alias": "o",
+      "index": "idx_orders_status",
+      "terms": [
+        "status=?"
+      ]
+    },
+    {
+      "kind": "search",
+      "table": "customers",
+      "alias": "c",
+      "index": "PRIMARY KEY",
+      "terms": [
+        "rowid=?"
+      ]
+    }
+  ]
+}
