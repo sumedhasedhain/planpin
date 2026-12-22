@@ -170,7 +170,13 @@ def normalise(document: Any) -> Plan:
     )
 
 
-_VISIBLE = "n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')"
+# Tables on the search path, then others whose name is not taken by one of those.
+_VISIBLE = """
+n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+ AND (pg_table_is_visible(t.oid) OR NOT EXISTS (
+   SELECT 1 FROM pg_class v WHERE v.relname = t.relname AND pg_table_is_visible(v.oid)))
+ ORDER BY pg_table_is_visible(t.oid)
+"""
 _INDEX_SQL = f"""
 SELECT i.relname, t.relname, pg_get_indexdef(x.indexrelid, 0, true),
        ARRAY(SELECT pg_get_indexdef(x.indexrelid, k, true)

@@ -140,6 +140,11 @@ def _why_not(old: Node, context: _Context) -> str:
             f"Index {old.index} does not exist in the current schema. If a migration dropped or "
             "renamed it by accident, put it back."
         )
+    if after.table.lower() != old.table.lower():
+        return f"{name} belongs to table {after.table} now."
+    if old.index == p.PRIMARY_KEY and before and before.definition != after.definition:
+        was, now = before.definition, after.definition
+        return f"The rows of {old.table} were stored by {was} and are now stored by {now}."
     if before is None:
         return f"{name} exists as {after.definition}; its earlier definition is not known."
     if (before.table, before.definition) != (after.table, after.definition):

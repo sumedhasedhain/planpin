@@ -53,8 +53,9 @@ boundaries do not rest on the tokenizer alone; see below.
 
 1. One statement only, checked by the tokenizer first. A tokenizer can be wrong, so the database
    checks again: Python's `sqlite3` refuses a second statement, and so does the extended query
-   protocol of PostgreSQL. planpin uses that protocol with pg8000 and psycopg 3. psycopg2 does not
-   offer it, so there a text that contains any semicolon is refused.
+   protocol of PostgreSQL. planpin uses that protocol with pg8000 and psycopg 3. psycopg2
+   and client-side cursors of psycopg 3 (`ClientCursor`) do not offer it, so there a text that
+   contains any semicolon is refused.
 2. The first keyword must be on an allowlist. SQLite documents that a `PRAGMA` may take effect while
    it is being prepared, even behind `EXPLAIN` (<https://www.sqlite.org/pragma.html>).
 3. `ANALYZE` never follows `EXPLAIN`. PostgreSQL executes the statement only when that option is

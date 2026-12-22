@@ -99,19 +99,23 @@ def test_failing_query_does_not_stop_the_others(shop: Path) -> None:
 
 
 def connect(driver: str) -> Any:
+    driver, _, client_side = driver.partition(" ")
     module = pytest.importorskip(driver, exc_type=ImportError)
     url = urlsplit(os.environ[URL_ENV])
     name = "database" if driver == "pg8000.dbapi" else "dbname"
-    return module.connect(
+    connection = module.connect(
         user=url.username,
         host=url.hostname,
         port=url.port or 5432,
         password=url.password,
         **{name: url.path.strip("/")},
     )
+    if client_side:  # what Django uses
+        connection.cursor_factory = module.ClientCursor
+    return connection
 
 
-DRIVERS = ["pg8000.dbapi", "psycopg", "psycopg2"]
+DRIVERS = ["pg8000.dbapi", "psycopg", "psycopg client-side", "psycopg2"]
 
 
 @pytest.fixture(params=DRIVERS)
@@ -238,3 +242,39 @@ def test_a_rejected_statement_is_not_repeated(
     captured = capsys.readouterr()
     assert "S3cretPw" not in captured.out + captured.err
     assert "schema.sql:5: PostgreSQL rejected the statement" in captured.err
+
+
+def test_a_table_of_the_same_name_elsewhere_does_not_interfere(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The indexes of public.pp_orders say nothing about the one in planpin's schema."""
+
+    def outside(*statements: str) -> None:  # one connection at a time, for PGlite
+        connection = connect("pg8000.dbapi")
+        connection.autocommit = True
+        for sql in statements:
+            run(connection, sql)
+        connection.close()
+
+    partial = "CREATE INDEX pp_partial ON pp_orders (customer_id) WHERE note = 'x';"
+    config = ["--config", str(shop / "planpin.toml")]
+    (shop / "queries" / "q.sql").write_text(
+        QUERY + "-- name: p\nSELECT id FROM pp_orders WHERE note = 'x' ORDER BY customer_id;"
+    )
+    try:
+        outside(
+            "CREATE TABLE pp_orders (id integer, customer_id integer, note text)",
+            "CREATE INDEX pp_orders_customer ON pp_orders (customer_id)",
+            partial,
+        )
+        (shop / "schema.sql").write_text(SCHEMA + partial)
+        assert main(["update", *config]) == 0
+        changed = SCHEMA.replace("(customer_id);", "(id, customer_id);")
+        (shop / "schema.sql").write_text(changed)
+        capsys.readouterr()
+        assert main(["check", *config]) == 1
+    finally:
+        outside("DROP TABLE pp_orders")
+    out = capsys.readouterr().out
+    assert "Index pp_orders_customer was redefined" in out
+    assert "Index pp_partial does not exist in the current schema" in out

@@ -172,7 +172,7 @@ def test_primary_key_removed(shop: Shop) -> None:
     code, out = shop.change(before, after, sql)
     assert code == 1, out
     assert "index tb is used instead of the primary key" in out
-    assert "The primary key was redefined: it was (a) and is now (rowid)." in out
+    assert "The rows of t were stored by (a) and are now stored by (rowid)." in out
 
 
 BETTER = {
@@ -255,8 +255,22 @@ def test_triggers_and_unenforced_keys_are_pointed_out(shop: Shop) -> None:
     assert code == 0
     assert "customers has triggers. SQLite does not show the queries inside them" in out
     assert "put PRAGMA foreign_keys = ON in the schema" in out
-    code, out = shop.change(script, script, "SELECT * FROM customers WHERE id = 5")
-    assert "note:" not in out
+    for sql in (
+        "SELECT * FROM customers WHERE id = 5",
+        "INSERT INTO orders (id) SELECT id FROM customers",
+        "DELETE FROM orders WHERE id IN (SELECT id FROM customers)",
+    ):
+        code, out = shop.change(script, script, sql)
+        assert "customers has triggers" not in out
+        assert "Foreign keys refer" not in out
+    for sql in (
+        "UPDATE OR IGNORE main.customers AS c SET city = 1 WHERE id = 5",
+        "INSERT OR REPLACE INTO [customers] (id) VALUES (5)",
+        "REPLACE INTO customers (id) VALUES (5)",
+        "WITH x AS (SELECT 1) DELETE FROM main . customers WHERE id = 5",
+    ):
+        code, out = shop.change(script, script, sql)
+        assert "customers has triggers" in out, sql
 
 
 COLUMNS = ["customer_id", "placed_on", "status", "total", "note", "lower(note)"]

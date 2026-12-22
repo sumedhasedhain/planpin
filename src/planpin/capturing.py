@@ -79,15 +79,18 @@ def _explain_rows(connection: Any, statement: str, params: Any) -> list[tuple[An
     if _driver(connection) == "pg8000" and not params:
         # cursor.execute() would use the simple protocol, which accepts several statements.
         return _tuples(connection.execute_unnamed(sql).rows)
-    if _driver(connection) == "psycopg2" and ";" in statement:
-        # This driver has nothing but the simple protocol. Without a semicolon there can be
-        # no second statement, however the server reads quotes and comments.
-        raise PlanpinError(
-            "With psycopg2, planpin refuses statements that contain a semicolon, even inside "
-            "quotes. Pass the text as a parameter, or use psycopg 3 or pg8000."
-        )
     cursor = connection.cursor()
     try:
+        # psycopg2, and the client-side cursors of psycopg 3, have nothing but the simple
+        # protocol. Without a semicolon there can be no second statement, however the server
+        # reads quotes and comments.
+        simple = _driver(connection) == "psycopg2" or hasattr(cursor, "mogrify")
+        if simple and ";" in statement:
+            raise PlanpinError(
+                "This connection can only send plain text, so planpin refuses statements that "
+                "contain a semicolon, even inside quotes. Pass the text as a parameter, or use "
+                "pg8000 or a server-side cursor of psycopg 3."
+            )
         options = {"prepare": True} if _driver(connection) == "psycopg" else {}
         cursor.execute(sql, params or None, **options) if options or params else cursor.execute(sql)
         return _tuples(cursor.fetchall())

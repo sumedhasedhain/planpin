@@ -9,7 +9,8 @@ What planpin promises:
 - `check`, `update` and `show` never execute your queries, only `EXPLAIN` without `ANALYZE`.
 - Input with more than one statement is refused. On PostgreSQL that does not rest on planpin's own
   reading of the text: the statement goes through the extended protocol, for which the server
-  accepts one statement only. psycopg2 lacks that protocol, so there any semicolon is refused.
+  accepts one statement only. psycopg2 and the client-side
+  cursors of psycopg 3 lack that protocol, so there any semicolon is refused.
 - On PostgreSQL, `EXPLAIN` runs in a read-only transaction or savepoint that is rolled back
   afterwards. Your own open transaction continues as it was.
 - When PostgreSQL rejects a statement of a schema file, planpin names the file and line and does not

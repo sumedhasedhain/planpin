@@ -117,8 +117,9 @@ def test_order_page(planpin, db):  # db: a sqlite3 connection
 
 `check` only explains the statement. `watch` lets your code run its statements as usual and
 explains each one afterwards, compared with the snapshot of the same text. PostgreSQL connections
-of psycopg 3, psycopg2 and pg8000 work too (tried on PGlite); psycopg2 sends everything in a way
-that allows several statements, so there planpin refuses any text with a semicolon in it. Run `pytest --planpin-update` to record. Snapshots go to
+of psycopg 3, psycopg2 and pg8000 work too (tried on PGlite); psycopg2 and the
+client-side cursors of psycopg 3 can send several statements at once, so there planpin refuses any
+text with a semicolon in it. Run `pytest --planpin-update` to record. Snapshots go to
 `tests/plans`; set `planpin_snapshots` in the pytest configuration to change that. Regressions fail
 the test; other changes raise a `PlanChangeWarning`.
 
@@ -185,7 +186,7 @@ and it always runs behind `EXPLAIN`, without `ANALYZE`.
 - **Triggers and foreign keys.** `EXPLAIN` does not show the queries that triggers run, nor the
   lookups for foreign keys on PostgreSQL, so losing an index there goes unnoticed. SQLite shows
   foreign key lookups only while `PRAGMA foreign_keys = ON`; put that line in the schema file if
-  your application uses it. planpin prints a note when a statement writes to such a table.
+  your application uses it. `check` prints a note when a statement writes to such a table; pytest does not.
 - **PostgreSQL runs some functions while planning.** Functions declared `IMMUTABLE` are evaluated
   for `EXPLAIN`, too. See [SECURITY.md](SECURITY.md).
 - Expect a few false alarms. `cannot tell` also appears for changes that turn out harmless.

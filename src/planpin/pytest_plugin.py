@@ -13,7 +13,7 @@ from . import snapshot, sqltext
 
 
 class PlanChangeWarning(UserWarning):
-    """A plan changed for the better or harmlessly, or a part of the work is invisible."""
+    """A plan changed in a way that does not fail."""
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -105,7 +105,7 @@ class Planpin:
             text = "\n".join([*snapshot.report(result), "  " + snapshot.printable(item.sql)])
             if result.failed:
                 failures.append(text)
-            elif result.findings or result.notes:
+            elif result.findings:
                 warnings.warn(PlanChangeWarning(text), stacklevel=4)
         if failures:
             hint = "If this is intended, run pytest with --planpin-update and commit the snapshots."

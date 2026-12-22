@@ -286,13 +286,19 @@ def _blind_spots(statement: str, catalog: Catalog) -> tuple[str, ...]:
     """Say which work EXPLAIN QUERY PLAN leaves out for this statement."""
     tokens = tokenize(statement, "sqlite")
     known = {name.lower(): name for name in (*catalog.columns, *catalog.views)}
-    changed: set[str] = set()
+    changed = set()
     for i, token in enumerate(tokens):
-        text = token.text.upper()
-        if text == "INTO" or (text == "UPDATE" and (i == 0 or tokens[i - 1].text.upper() != "DO")):
-            changed.update(unquote(t).lower() for t in tokens[i + 1 : i + 6])
-        elif text == "DELETE":
-            changed.update(unquote(t).lower() for t in tokens[i + 1 : i + 5])
+        verb = token.text.upper()
+        # INSERT ... INTO t, DELETE FROM t, UPDATE [OR x] t, but not ON CONFLICT DO UPDATE SET
+        if token.kind != "word" or verb not in ("INTO", "DELETE", "UPDATE"):
+            continue
+        target = i + 1
+        while target < len(tokens) and tokens[target].text.upper() in ("FROM", "OR"):
+            target += 2 if tokens[target].text.upper() == "OR" else 1
+        if target + 2 < len(tokens) and tokens[target + 1].text == ".":
+            target += 2
+        if target < len(tokens):
+            changed.add(unquote(tokens[target]).lower())
     tables = {known[name] for name in changed if name in known}
     notes = [
         f"{table} has triggers. SQLite does not show the queries inside them, so planpin "
