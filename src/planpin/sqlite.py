@@ -6,7 +6,7 @@ so each line is parsed into a Node instead of being compared as text.
 
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -14,8 +14,8 @@ from typing import Any
 
 from . import plan as p
 from .errors import PlanpinError
-from .plan import Catalog, Explained, Node, Plan
-from .sqltext import single_statement, table_names
+from .plan import Catalog, Explained, IndexDef, Node, Plan
+from .sqltext import DERIVED, plan_names, single_statement, tokenize, unquote, words
 
 MINIMUM = (3, 24, 0)  # first release whose output is a tree
 
@@ -47,21 +47,21 @@ _FOR_IN = re.compile(
 
 
 class _Normaliser:
-    def __init__(self, sql: str, catalog: Catalog, derived: set[str]) -> None:
-        self.sql = sql
+    def __init__(
+        self, sql: str, catalog: Catalog, materialised: set[str], one_end: Set[str]
+    ) -> None:
         self.catalog = catalog
-        self.derived = derived
-        self.tables = {table.lower(): table for table in catalog.tables}
-        self.names = table_names(sql, catalog.tables)
-        self.view_names: dict[str, set[str]] = {}
-        for view_sql in catalog.views.values():
-            for name, tables in table_names(view_sql, catalog.tables).items():
-                self.view_names.setdefault(name, set()).update(tables)
+        self.tables = {table.lower(): table for table in catalog.columns}
+        self.names = plan_names(sql, catalog.columns, catalog.views)
+        for name in materialised:
+            self.names.setdefault(name, set()).add(DERIVED)
+        self.one_end = one_end
 
     def resolve(self, printed: str, index: str = "") -> tuple[str, str]:
         """Turn the printed name into (table, alias).
 
-        Up to 3.35 a line said "TABLE orders AS o"; since 3.36 it says only "o".
+        Up to 3.35 a line said "TABLE orders AS o"; since 3.36 it says only "o". A name that
+        could mean several things is returned as it is, never as a guess.
         """
         old_style = printed.startswith("TABLE ")
         name = printed.removeprefix("TABLE ")
@@ -69,64 +69,45 @@ class _Normaliser:
             table, alias = name.split(" AS ", 1)
             return self.tables.get(table.lower(), table), alias
         name = name.removeprefix("main.").removeprefix("temp.")
-        candidates = self.names.get(name.lower()) or self.view_names.get(name.lower()) or set()
-        table = self.catalog.index_tables.get(index, "")
-        if not table and len(candidates) == 1:
-            table = next(iter(candidates))
-        if not table and not candidates:
-            table = self.tables.get(name.lower(), "")
+        meanings = self.names.get(name.lower()) or {self.tables.get(name.lower(), "")}
+        table = self.catalog.indexes[index].table if index in self.catalog.indexes else ""
+        if not table and len(meanings) == 1:
+            table = next(iter(meanings))
         if not table:
             return name, ""
         return table, "" if table.lower() == name.lower() else name
 
-    def reads_rowid_end(self, table: str) -> bool:
-        """True for min()/max() of the rowid, which SQLite prints like a scan-everything min()."""
-        columns = ["rowid", "_rowid_", "oid"]
-        if key := self.catalog.integer_keys.get(table):
-            columns.append(re.escape(key))
-        pattern = (
-            rf"\b(?:min|max)\s*\(\s*(?:[\w\"`\[\]]+\.)?[\"`\[]?(?:{'|'.join(columns)})[\"`\]]?\s*\)"
-        )
-        return re.search(pattern, self.sql, re.IGNORECASE) is not None
+    def is_derived(self, printed: str) -> bool:
+        """True when the name certainly is a CTE, view or FROM-subquery, not a stored table.
 
-    def is_derived(self, printed: str, enclosing: frozenset[str]) -> bool:
-        """True when the printed name is a CTE, view or FROM-subquery, not a stored table."""
+        A wrong True would hide a table scan, so anything unclear is False.
+        """
         name = printed.removeprefix("TABLE ")
         if _SUBQUERY.fullmatch(name):
             return True
         if printed.startswith("TABLE "):  # up to 3.35, also printed for recursive CTEs
             base = name if name.lower() in self.tables else name.split(" AS ", 1)[0]
             return base.lower() not in self.tables
-        name = name.lower()
-        if name.startswith(("main.", "temp.", "sqlite_")):
-            return False
-        used = name in self.names or name in self.view_names
-        if name not in self.derived:
-            # The alias of a CTE or view: no stored table goes by this name.
-            return not used and name not in self.tables
-        # "WITH x AS (SELECT * FROM orders AS x)": inside the CTE, x means the table.
-        return not (used and name in enclosing)
+        # "WITH x AS (SELECT * FROM orders AS x)" gives x two meanings, so it stays a table.
+        return self.names.get(name.lower()) == {DERIVED}
 
-    def access(self, verb: str, rest: str, enclosing: frozenset[str]) -> Node:
+    def access(self, verb: str, rest: str) -> Node:
         rest = re.sub(r" EXISTS(?= USING |$)", "", rest).removesuffix(" LEFT-JOIN")
         if " VIRTUAL TABLE INDEX " in rest:
             name, strategy = rest.split(" VIRTUAL TABLE INDEX ", 1)
             table, alias = self.resolve(name)
-            number = strategy.split(":", 1)[0]
-            return Node(p.VIRTUAL, table, alias, detail=f"strategy {number}")
+            return Node(p.VIRTUAL, table, alias, detail=f"strategy {strategy}")
         match = _USING.fullmatch(rest)
         name = match["name"] if match else rest
         named_index = match is not None and not match["auto"]  # only stored tables have those
-        if not named_index and self.is_derived(name, enclosing):
+        if not named_index and self.is_derived(name):
             how = "with automatic index" if match and match["auto"] else ""
             return Node(p.STEP, detail=f"READ SUBQUERY {how}".strip())
         if match is None:
             table, alias = self.resolve(name)
-            if verb == "SEARCH":  # min() or max() that no index serves
-                if self.reads_rowid_end(table):
-                    return Node(p.SEARCH, table, alias, p.PRIMARY_KEY, detail="first or last row")
-                return Node(p.FULL_SCAN, table, alias, detail="min/max")
-            return Node(p.FULL_SCAN, table, alias)
+            if verb == "SEARCH" and table in self.one_end:
+                return Node(p.SEARCH, table, alias, p.PRIMARY_KEY, detail=p.ONE_END)
+            return Node(p.FULL_SCAN, table, alias, detail="min/max" if verb == "SEARCH" else "")
         index = match["index"] or ""
         table, alias = self.resolve(name, index)
         terms = tuple(match["terms"].split(" AND ")) if match["terms"] else ()
@@ -135,17 +116,22 @@ class _Normaliser:
         if match["pk"]:
             return Node(p.SEARCH, table, alias, p.PRIMARY_KEY, terms)
         kind = p.SEARCH if verb == "SEARCH" else p.INDEX_SCAN
-        detail = "first or last entry" if kind == p.SEARCH and not terms else ""
+        detail = p.ONE_END if kind == p.SEARCH and not terms else ""
         return Node(kind, table, alias, index, terms, bool(match["covering"]), detail)
 
-    def line(self, text: str, enclosing: frozenset[str]) -> Node:
+    def line(self, text: str) -> Node:
         text = re.sub(r" \(~\d+ rows?\)$", "", text)
         if _CONSTANT.fullmatch(text):
             return Node(p.STEP, detail="CONSTANT ROWS")
         if match := _ACCESS.fullmatch(text):
-            return self.access(match["verb"], match["rest"], enclosing)
+            return self.access(match["verb"], match["rest"])
         if match := _SORT.fullmatch(text):
-            return Node(p.PARTIAL_SORT if match["part"] else p.SORT, detail=match["what"])
+            if not match["part"]:
+                return Node(p.SORT, detail=match["what"])
+            # "RIGHT PART OF", used until 3.4x, does not say how many columns are left.
+            number = "1" if "TERM OF" in match["part"] else re.sub(r"\D", "", match["part"])
+            left = (f"last {number}",) if number else ()
+            return Node(p.PARTIAL_SORT, terms=left, detail=match["what"])
         if match := re.fullmatch(r"(UNION|EXCEPT|INTERSECT) USING TEMP B-TREE", text):
             return Node(p.SORT, detail=match[1])
         if match := _NAMED_STEP.fullmatch(text):
@@ -153,80 +139,190 @@ class _Normaliser:
         if match := _PLAIN_STEP.fullmatch(text):
             return Node(p.STEP, detail=match["step"])
         if match := _BLOOM.fullmatch(text):
-            derived = self.is_derived(match["name"], enclosing)
+            derived = self.is_derived(match["name"])
             on = "SUBQUERY" if derived else self.resolve(match["name"])[0]
             return Node(p.STEP, detail=f"BLOOM FILTER ON {on}")
         if match := re.fullmatch(r"RIGHT-JOIN (.+)", text):
             return Node(p.STEP, detail=f"RIGHT-JOIN {self.resolve(match[1])[0]}")
         if match := _FOR_IN.fullmatch(text):
             index = match["index"] or p.PRIMARY_KEY
-            table = match["table"] or self.catalog.index_tables.get(index, "")
+            table = match["table"] or self.resolve("", index)[0]
             return Node(p.SEARCH, table, "", index, detail="for IN")
         return Node(p.UNKNOWN, detail=text)
 
 
-def normalise(rows: Sequence[Sequence[Any]], sql: str, catalog: Catalog) -> Plan:
-    """Build the comparable plan from the (id, parent, unused, detail) rows."""
-    derived = {view.lower() for view in catalog.views}
+def normalise(
+    rows: Sequence[Sequence[Any]], sql: str, catalog: Catalog, one_end: Set[str] = frozenset()
+) -> Plan:
+    """Build the comparable plan from the (id, parent, unused, detail) rows.
+
+    `one_end` names the tables that _read_from_one_end() found.
+    """
+    derived = set()
     for row in rows:
         if match := _NAMED_STEP.fullmatch(str(row[3])):
             derived.add(match[2].lower())
-    normaliser = _Normaliser(sql, catalog, derived)
+    normaliser = _Normaliser(sql, catalog, derived, one_end)
     known = {row[0] for row in rows}
     by_parent: dict[Any, list[Sequence[Any]]] = {}
     for row in rows:
         by_parent.setdefault(row[1] if row[1] in known else None, []).append(row)
 
-    def build(parent: Any, enclosing: frozenset[str]) -> Plan:
-        nodes = []
-        for row in by_parent.pop(parent, []):
-            text = str(row[3])
-            named = _NAMED_STEP.fullmatch(text)
-            inside = enclosing | {named[2].lower()} if named else enclosing
-            node = normaliser.line(text, enclosing)
-            nodes.append(replace(node, children=build(row[0], inside)))
-        return tuple(nodes)
+    def build(parent: Any) -> Plan:
+        return tuple(
+            replace(normaliser.line(str(row[3])), children=build(row[0]))
+            for row in by_parent.pop(parent, [])
+        )
 
-    return build(None, frozenset())
+    return build(None)
 
 
 def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _index_parts(sql: str) -> tuple[list[str], str]:
+    """Split CREATE INDEX into its column texts and its WHERE condition."""
+    tokens = tokenize(sql, "sqlite")
+    start = next(i for i, token in enumerate(tokens) if token.text == "(" and token.kind == "op")
+    depth, columns, current = 0, [], tokens[start].start + 1
+    for i in range(start, len(tokens)):
+        token = tokens[i]
+        depth += (token.text == "(") - (token.text == ")")
+        if depth == 0 or (depth == 1 and token.text == ","):
+            columns.append(" ".join(sql[current : token.start].split()))
+            current = token.start + 1
+        if depth == 0:
+            rest = tokens[i + 1 :]
+            where = sql[rest[0].start + len("WHERE") :] if rest else ""
+            return columns, " ".join(where.split()).rstrip("; ")
+    raise PlanpinError(f"planpin cannot read this index definition: {sql[:200]}")
+
+
+def _read_indexes(cursor: sqlite3.Cursor, schema: str, table: str) -> dict[str, IndexDef]:
+    """The indexes of one table, and its primary key as "<table> PRIMARY KEY"."""
+
+    def pragma(name: str, argument: str) -> list[Any]:
+        return cursor.execute(f"PRAGMA {_quote(schema)}.{name}({_quote(argument)})").fetchall()
+
+    master = "sqlite_temp_master" if schema == "temp" else f"{_quote(schema)}.sqlite_master"
+    sources = dict(cursor.execute(f"SELECT name, sql FROM {master} WHERE type = 'index'"))
+    info = pragma("table_info", table)
+    required = {row[1] for row in info if row[3]}
+    keys = [row[1] for row in sorted(info, key=lambda row: row[5]) if row[5]]
+    found = {}
+    own_key_index = False
+    for _, name, unique, origin, partial in pragma("index_list", table):
+        rows = [row for row in pragma("index_xinfo", name) if row[5]]
+        texts, where = _index_parts(sources[name]) if sources.get(name) else ([], "")
+        columns, shown = [], []
+        for i, (_, _, column, descending, collation, _) in enumerate(rows):
+            columns.append(column if column is not None else texts[i])
+            extra = "" if collation in ("BINARY", None) else f" COLLATE {collation}"
+            shown.append(columns[-1] + extra + (" DESC" if descending else ""))
+        single = bool(unique) and not partial and all(row[2] in required for row in rows)
+        text = f"({', '.join(shown)})" + (f" WHERE {where}" if where else "")
+        found[name] = IndexDef(table, text, tuple(columns), where, single)
+        own_key_index = own_key_index or origin == "pk"
+    try:
+        cursor.execute(f"EXPLAIN SELECT rowid FROM {_quote(schema)}.{_quote(table)}")
+        key = keys[0] if len(keys) == 1 and not own_key_index else "rowid"
+        columns = [key]
+    except sqlite3.Error:  # WITHOUT ROWID
+        columns = keys
+    text = f"({', '.join(columns)})"
+    found[f"{table} {p.PRIMARY_KEY}"] = IndexDef(table, text, tuple(columns), "", True)
+    return found
+
+
 def read_catalog(connection: sqlite3.Connection) -> Catalog:
     cursor = connection.cursor()
     cursor.row_factory = None
-    tables: set[str] = set()
-    views: dict[str, str] = {}
-    index_tables: dict[str, str] = {}
-    index_columns: dict[str, str] = {}
-    integer_keys: dict[str, str] = {}
-    schemas = [row[1] for row in cursor.execute("PRAGMA database_list").fetchall()]
-    for schema in schemas:
+    catalog = Catalog()
+    triggers: set[str] = set()
+    referenced: set[str] = set()
+    unchecked = not cursor.execute("PRAGMA foreign_keys").fetchone()[0]
+    for number, schema, _ in cursor.execute("PRAGMA database_list").fetchall():
         master = "sqlite_temp_master" if schema == "temp" else f"{_quote(schema)}.sqlite_master"
-        rows = cursor.execute(f"SELECT type, name, tbl_name, sql FROM {master}").fetchall()
-        for kind, name, table, sql in rows:
-            if kind == "table":
-                tables.add(name)
-                try:
-                    columns = cursor.execute(
-                        f"PRAGMA {_quote(schema)}.table_info({_quote(name)})"
-                    ).fetchall()
-                except sqlite3.Error:  # virtual table whose module is not loaded
-                    continue
-                keys = [column for column in columns if column[5]]
-                if len(keys) == 1 and str(keys[0][2]).upper() == "INTEGER":
-                    integer_keys[name] = keys[0][1]
+        query = f"SELECT type, name, tbl_name, rootpage, sql FROM {master}"
+        for kind, name, table, root, sql in cursor.execute(query).fetchall():
+            if kind == "trigger":
+                triggers.add(table)
             elif kind == "view":
-                views[name] = sql or ""
-            elif kind == "index":
-                index_tables[name] = table
-                info = cursor.execute(
-                    f"PRAGMA {_quote(schema)}.index_info({_quote(name)})"
-                ).fetchall()
-                index_columns[name] = ", ".join(row[2] or "<expression>" for row in info)
-    return Catalog(frozenset(tables), index_tables, index_columns, integer_keys, views)
+                catalog.views[name] = sql or ""
+            elif kind == "table":
+                catalog.columns[name] = frozenset()
+                if not root:  # virtual tables have no pages, and perhaps no loaded module
+                    continue
+                catalog.roots[number, root] = name
+                info = cursor.execute(f"PRAGMA {_quote(schema)}.table_xinfo({_quote(name)})")
+                catalog.columns[name] = frozenset(row[1] for row in info)
+                catalog.indexes.update(_read_indexes(cursor, schema, name))
+                keys = cursor.execute(f"PRAGMA {_quote(schema)}.foreign_key_list({_quote(name)})")
+                if unchecked:
+                    referenced.update(row[2] for row in keys.fetchall())
+    return replace(catalog, triggers=frozenset(triggers), referenced=frozenset(referenced))
+
+
+def _read_from_one_end(program: Sequence[Sequence[Any]], catalog: Catalog) -> frozenset[str]:
+    """Tables that min() or max() reads from one end and leaves at the first hit.
+
+    EXPLAIN QUERY PLAN prints "SEARCH t" for that and for a min() that reads every row. The
+    bytecode tells them apart: the early exit is a Goto right before the Next or Prev.
+    """
+    cursors: dict[int, str] = {}
+    exits: dict[str, list[bool]] = {}
+    for i, (address, opcode, p1, p2, p3, *_) in enumerate(program):
+        if opcode == "OpenRead":
+            cursors[p1] = catalog.roots.get((p3, p2), "")
+        elif opcode in ("Next", "Prev") and cursors.get(p1):
+            before = program[i - 1]
+            leaves = before[1] == "Goto" and before[3] > address
+            exits.setdefault(cursors[p1], []).append(leaves)
+    return frozenset(table for table, leaves in exits.items() if all(leaves))
+
+
+def _blind_spots(statement: str, catalog: Catalog) -> tuple[str, ...]:
+    """Say which work EXPLAIN QUERY PLAN leaves out for this statement."""
+    tokens = tokenize(statement, "sqlite")
+    known = {name.lower(): name for name in (*catalog.columns, *catalog.views)}
+    changed: set[str] = set()
+    for i, token in enumerate(tokens):
+        text = token.text.upper()
+        if text == "INTO" or (text == "UPDATE" and (i == 0 or tokens[i - 1].text.upper() != "DO")):
+            changed.update(unquote(t).lower() for t in tokens[i + 1 : i + 6])
+        elif text == "DELETE":
+            changed.update(unquote(t).lower() for t in tokens[i + 1 : i + 5])
+    tables = {known[name] for name in changed if name in known}
+    notes = [
+        f"{table} has triggers. SQLite does not show the queries inside them, so planpin "
+        "cannot tell whether they changed."
+        for table in sorted(tables & catalog.triggers)
+    ]
+    if words(statement, "sqlite") & {"DELETE", "UPDATE", "REPLACE"}:
+        lower = {name.lower() for name in catalog.referenced}
+        notes += [
+            f"Foreign keys refer to {table}, but this connection does not enforce them. If your "
+            "application does, put PRAGMA foreign_keys = ON in the schema, or the lookups they "
+            "cause stay invisible."
+            for table in sorted(tables)
+            if table.lower() in lower
+        ]
+    return tuple(notes)
+
+
+def _views_in(statement: str, catalog: Catalog) -> list[str]:
+    """Views that the statement mentions, directly or through other views."""
+    known = {name.lower(): name for name in catalog.views}
+    found: list[str] = []
+    queue = [statement]
+    while queue:
+        for token in tokenize(queue.pop(), "sqlite"):
+            view = known.get(unquote(token).lower())
+            if view and view not in found:
+                found.append(view)
+                queue.append(catalog.views[view])
+    return found
 
 
 def explain(
@@ -244,8 +340,23 @@ def explain(
     cursor = connection.cursor()
     cursor.row_factory = None
     rows = cursor.execute("EXPLAIN QUERY PLAN " + statement, params).fetchall()
-    plan = normalise(rows, statement, catalog or read_catalog(connection))
-    return Explained("sqlite", sqlite3.sqlite_version, plan)
+    known = catalog or read_catalog(connection)
+    one_end: frozenset[str] = frozenset()
+    if any(str(row[3]).startswith("SEARCH ") and " USING " not in str(row[3]) for row in rows):
+        program = cursor.execute("EXPLAIN " + statement, params).fetchall()
+        one_end = _read_from_one_end(program, known)
+    plan = normalise(rows, statement, known, one_end)
+    all_words = words(statement, "sqlite").union(
+        *(words(known.views[view], "sqlite") for view in _views_in(statement, known))
+    )
+    return Explained(
+        engine="sqlite",
+        engine_version=sqlite3.sqlite_version,
+        plan=plan,
+        indexes=p.used_indexes(plan, known),
+        words=all_words,
+        notes=_blind_spots(statement, known),
+    )
 
 
 def _deny_other_files(action: int, *_: object) -> int:

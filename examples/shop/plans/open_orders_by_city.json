@@ -1,5 +1,5 @@
 {
-  "planpin": 1,
+  "planpin": 2,
   "query": "open_orders_by_city",
   "engine": "sqlite",
   "engine_version": "3.50.4",
@@ -23,5 +23,22 @@
         "rowid=?"
       ]
     }
-  ]
+  ],
+  "indexes": {
+    "customers PRIMARY KEY": {
+      "table": "customers",
+      "definition": "(id)",
+      "columns": [
+        "id"
+      ],
+      "single": true
+    },
+    "idx_orders_status": {
+      "table": "orders",
+      "definition": "(status)",
+      "columns": [
+        "status"
+      ]
+    }
+  }
 }

@@ -1,5 +1,5 @@
 {
-  "planpin": 1,
+  "planpin": 2,
   "query": "customer_by_email",
   "engine": "sqlite",
   "engine_version": "3.50.4",
@@ -14,5 +14,15 @@
       ],
       "covering": true
     }
-  ]
+  ],
+  "indexes": {
+    "sqlite_autoindex_customers_1": {
+      "table": "customers",
+      "definition": "(email)",
+      "columns": [
+        "email"
+      ],
+      "single": true
+    }
+  }
 }

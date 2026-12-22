@@ -4,10 +4,10 @@ import pytest
 
 from planpin import plan as p
 from planpin import postgres, sqlite
-from planpin.diff import IMPROVEMENT, REGRESSION, WARNING, Finding, compare
-from planpin.plan import Catalog, Node
+from planpin.diff import IMPROVEMENT, REGRESSION, UNCLEAR, WARNING, Finding, compare
+from planpin.plan import Catalog, IndexDef, Node
 
-from .conftest import recording
+from .conftest import recording, without_aliases
 
 TABLES = """
 CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT UNIQUE, city TEXT);
@@ -24,12 +24,15 @@ def change(sql: str, before: str, after: str, new_sql: str = "") -> list[Finding
         databases.append(connection)
     old, new = databases
     try:
+        was, now = sqlite.explain(old, sql), sqlite.explain(new, new_sql or sql)
         return compare(
-            sqlite.explain(old, sql).plan,
-            sqlite.explain(new, new_sql or sql).plan,
+            was.plan,
+            now.plan,
             "sqlite",
             sqlite.read_catalog(new),
             same_sql=not new_sql,
+            old_indexes=was.indexes,
+            words=now.words,
         )
     finally:
         old.close()
@@ -65,8 +68,8 @@ def test_index_exists_but_the_query_defeats_it() -> None:
         "SELECT total FROM orders WHERE abs(user_id) = 1",
     )
     assert finding.severity == REGRESSION
-    assert "Index i still exists on orders (user_id, day)" in finding.details[2]
-    assert "query text changed too" in finding.details[2]
+    assert "Index i still exists and is unchanged (user_id, day)" in finding.details[2]
+    assert "query text changed" in finding.details[2]
 
 
 def test_index_exists_with_other_columns() -> None:
@@ -75,8 +78,7 @@ def test_index_exists_with_other_columns() -> None:
         "CREATE INDEX i ON orders(user_id);",
         "CREATE INDEX i ON orders(status);",
     )
-    assert "still exists on orders (status)" in finding.details[2]
-    assert "query text is unchanged" in finding.details[2]
+    assert finding.details[2] == "Index i was redefined: it was (user_id) and is now (status)."
 
 
 def test_new_sort() -> None:
@@ -106,7 +108,7 @@ def test_fewer_columns_narrow_the_search() -> None:
     )
     assert finding.severity == REGRESSION
     assert finding.title == "orders: index i narrows the search by fewer columns"
-    assert finding.details[2] == "No longer used to narrow the search: status=?."
+    assert finding.details[2] == "No longer used to narrow the search: status."
 
 
 def test_search_becomes_walk_of_the_whole_index() -> None:
@@ -171,8 +173,8 @@ def test_planner_prefers_an_added_index() -> None:
     before = "CREATE INDEX i_status ON orders(status);"
     after = before + "CREATE UNIQUE INDEX i_user ON orders(user_id);"
     (finding,) = change(TWO, before, after)
-    assert finding.severity == WARNING
-    assert "Index i_status still exists" in finding.details[-1]
+    assert finding.severity == UNCLEAR  # user_id can be NULL, so it need not be one row
+    assert "Index i_status still exists and is unchanged (status)" in finding.details[-1]
 
 
 def test_index_redefined_on_another_column() -> None:
@@ -280,8 +282,9 @@ def search(table: str, index: str) -> Node:
 def test_join_order() -> None:
     a, b = search("a", "ia"), search("b", "ib")
     (finding,) = compare((a, b), (b, a), "sqlite")
-    assert finding.severity == WARNING
-    assert finding.details == ("Before: a, b. Now: b, a.",)
+    assert finding.severity == UNCLEAR
+    assert finding.details[:2] == ("Before: a, b.", "Now:    b, a.")
+    assert compare((a, b), (a,), "sqlite")[0].severity == WARNING  # one loop fewer
 
 
 def test_new_table_scan_without_counterpart() -> None:
@@ -290,10 +293,10 @@ def test_new_table_scan_without_counterpart() -> None:
     assert (finding.severity, finding.title) == (REGRESSION, "b: new full table scan")
 
 
-def test_correlated_and_unknown_steps_warn() -> None:
+def test_planpin_cannot_tell_what_correlated_and_unknown_steps_cost() -> None:
     step = Node(p.STEP, detail="CORRELATED SCALAR SUBQUERY")
     (finding,) = compare((), (step, Node(p.UNKNOWN, detail="NEW THING")), "sqlite")
-    assert finding.severity == WARNING
+    assert finding.severity == UNCLEAR
     assert "please report" in " ".join(finding.details)
     assert "once for every outer row" in " ".join(finding.details)
 
@@ -310,22 +313,27 @@ def test_every_difference_is_reported() -> None:
         ]
         for old in plans:
             for new in plans:
-                same = p.without_aliases(old) == p.without_aliases(new)
+                same = without_aliases(old) == without_aliases(new)
                 assert bool(compare(old, new, engine)) != same
 
 
 def test_postgres_wording() -> None:
     plans = recording("postgres-19.0")["plans"]
     old, new = postgres.normalise(plans["index_search"]), postgres.normalise(plans["init_plan"])
-    findings = compare(old, new[:1], "postgres", Catalog(index_tables={"users_pkey": "users"}))
+    index = IndexDef("users", "btree (id)", ("id",), single=True)
+    index_catalog = Catalog(indexes={"users_pkey": index})
+    findings = compare(old, new[:1], "postgres", index_catalog, old_indexes=index_catalog.indexes)
     assert findings[0].severity == REGRESSION
     assert "PostgreSQL also prefers a full scan when the table is small" in findings[0].details[2]
 
 
-def test_postgres_sort_feeding_a_merge_join_only_warns() -> None:
+def test_postgres_sort_feeding_a_merge_join_belongs_to_the_join() -> None:
     scan = Node(p.INDEX_SCAN, "a", "", "ia")
     sort = Node(p.SORT, detail="a.id", children=(scan,))
     old = (Node(p.JOIN, detail="Hash Join (Inner)", children=(scan,)),)
     new = (Node(p.JOIN, detail="Merge Join (Inner)", children=(sort,)),)
-    assert {finding.severity for finding in compare(old, new, "postgres")} == {WARNING}
+    assert titles(compare(old, new, "postgres")) == [
+        (UNCLEAR, "the join method changed"),
+        (WARNING, "new sort by a.id, which feeds a merge join"),
+    ]
     assert compare((scan,), (sort,), "postgres")[0].title == "new sort by a.id"

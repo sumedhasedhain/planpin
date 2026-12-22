@@ -13,8 +13,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import plan as p
 from .errors import PlanpinError
-from .plan import Catalog, Explained, Node, Plan
-from .sqltext import leading_keyword, parameters, single_statement, split_statements
+from .plan import Catalog, Explained, IndexDef, Node, Plan
+from .sqltext import leading_keyword, parameters, single_statement, split_statements, words
 
 # Planner settings that may be set in planpin.toml, on top of every enable_* switch.
 SETTINGS = frozenset(
@@ -123,9 +123,11 @@ def _node(raw: Any, table: str = "", alias: str = "", depth: int = 0) -> Node:
     elif kind in ("Tid Scan", "Tid Range Scan"):
         node = Node(p.SEARCH, table, alias, "ctid", terms, children=children)
     elif kind in ("Sort", "Incremental Sort"):
+        left = len(raw.get("Sort Key", [])) - len(raw.get("Presorted Key", []))
         keys = ", ".join(_generalise(str(key)) for key in raw.get("Sort Key", []))
         node = Node(
             p.SORT if kind == "Sort" else p.PARTIAL_SORT,
+            terms=() if kind == "Sort" else (f"last {left}",),
             detail=keys or "unnamed key",
             children=children,
         )
@@ -168,23 +170,71 @@ def normalise(document: Any) -> Plan:
     )
 
 
-_CATALOG_SQL = """
-SELECT i.relname, t.relname,
-       (SELECT string_agg(pg_get_indexdef(x.indexrelid, k, true), ', ' ORDER BY k)
-          FROM generate_series(1, x.indnkeyatts) AS k)
+_VISIBLE = "n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')"
+_INDEX_SQL = f"""
+SELECT i.relname, t.relname, pg_get_indexdef(x.indexrelid, 0, true),
+       ARRAY(SELECT pg_get_indexdef(x.indexrelid, k, true)
+               FROM generate_series(1, x.indnkeyatts) AS k ORDER BY k),
+       pg_get_expr(x.indpred, x.indrelid, true),
+       x.indisunique AND x.indpred IS NULL AND NOT EXISTS (
+         SELECT 1 FROM generate_series(0, x.indnkeyatts - 1) AS k
+           LEFT JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = x.indkey[k]
+          WHERE x.indkey[k] = 0 OR NOT a.attnotnull)
   FROM pg_index x
   JOIN pg_class i ON i.oid = x.indexrelid
   JOIN pg_class t ON t.oid = x.indrelid
   JOIN pg_namespace n ON n.oid = t.relnamespace
- WHERE n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+ WHERE {_VISIBLE}
+"""
+_COLUMN_SQL = f"""
+SELECT t.relname, a.attname,
+       EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = t.oid)
+  FROM pg_class t
+  JOIN pg_namespace n ON n.oid = t.relnamespace
+  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+ WHERE t.relkind IN ('r', 'p') AND {_VISIBLE}
 """
 
 
 def read_catalog(fetch: Callable[[str], Sequence[Sequence[Any]]]) -> Catalog:
-    rows = fetch(_CATALOG_SQL)
+    indexes = {}
+    for name, table, text, columns, where, single in fetch(_INDEX_SQL):
+        definition = str(text).split(" USING ", 1)[-1]
+        names = tuple(str(column) for column in columns)
+        indexes[str(name)] = IndexDef(str(table), definition, names, str(where or ""), bool(single))
+    tables: dict[str, set[str]] = {}
+    triggers = set()
+    for table, column, has_trigger in fetch(_COLUMN_SQL):
+        tables.setdefault(str(table), set()).add(str(column))
+        if has_trigger:
+            triggers.add(str(table))
     return Catalog(
-        index_tables={str(row[0]): str(row[1]) for row in rows},
-        index_columns={str(row[0]): str(row[2]) for row in rows},
+        columns={table: frozenset(names) for table, names in tables.items()},
+        indexes=indexes,
+        triggers=frozenset(triggers),
+    )
+
+
+def explained(version: str, document: Any, statement: str, catalog: Catalog) -> Explained:
+    plan = normalise(document)
+    steps = {node.detail for node, _ in p.walk(plan) if node.kind == p.STEP}
+    limits = {"LIMIT"} if "Limit" in steps else set()  # may come from a view
+    changed = {
+        table
+        for table in catalog.triggers
+        if any(f"{verb} on {table}" in steps for verb in ("INSERT", "UPDATE", "DELETE", "MERGE"))
+    }
+    return Explained(
+        engine="postgres",
+        engine_version=version,
+        plan=plan,
+        indexes=p.used_indexes(plan, catalog),
+        words=words(statement, "postgres") | limits,
+        notes=tuple(
+            f"{table} has triggers or foreign keys. EXPLAIN does not show the queries they run, "
+            "so planpin cannot tell whether those changed."
+            for table in sorted(changed)
+        ),
     )
 
 
@@ -197,15 +247,13 @@ class Session:
     def __init__(self, connection: Any) -> None:
         self._connection = connection
         self.version = str(self._fetch("SHOW server_version")[0][0]).split(" ")[0]
+        self.catalog = read_catalog(self._fetch)
 
     def _fetch(self, sql: str) -> Any:
         try:
             return self._connection.run(sql)
         except Exception as error:
             raise PlanpinError(f"Could not read the PostgreSQL catalog: {message(error)}") from None
-
-    def catalog(self) -> Catalog:
-        return read_catalog(self._fetch)
 
     def explain(self, sql: str, params: Mapping[str, Any]) -> Explained:
         statement = single_statement(sql, "postgres")
@@ -223,11 +271,14 @@ class Session:
             self._connection.run("ROLLBACK TO SAVEPOINT planpin")
             raise
         self._connection.run("RELEASE SAVEPOINT planpin")
-        return Explained("postgres", self.version, normalise(rows[0][0]))
+        return explained(self.version, rows[0][0], statement, self.catalog)
 
 
-def check_script(path: Path, text: str) -> list[str]:
-    """Split a schema or seed file; refuse statements that would end our transaction."""
+def check_script(path: Path, text: str) -> list[tuple[str, str]]:
+    """Split a schema or seed file into (file:line, statement).
+
+    Statements that would end our transaction are refused.
+    """
     statements = []
     for tokens in split_statements(text, "postgres"):
         keyword = leading_keyword(tokens, "postgres")
@@ -241,7 +292,9 @@ def check_script(path: Path, text: str) -> list[str]:
             )
         if keyword == "COPY":
             raise PlanpinError(f"{path}: COPY is not supported; use INSERT.")
-        statements.append(text[tokens[0].start : tokens[-1].start + len(tokens[-1].text)])
+        where = f"{path}:{text.count(chr(10), 0, tokens[0].start) + 1}"
+        end = tokens[-1].start + len(tokens[-1].text)
+        statements.append((where, text[tokens[0].start : end]))
     return statements
 
 
@@ -294,9 +347,7 @@ def session(
     url_env: str,
     settings: Mapping[str, str],
 ) -> Iterator[Session]:
-    prepared = [
-        (path, statement) for path, text in scripts for statement in check_script(path, text)
-    ]
+    prepared = [item for path, text in scripts for item in check_script(path, text)]
     url = os.environ.get(url_env)
     if not url:
         raise PlanpinError(f"Set the environment variable {url_env} to a PostgreSQL URL.")
@@ -306,9 +357,10 @@ def session(
         try:
             connection.run(sql, **params)
         except Exception as error:
-            raise PlanpinError(
-                f"{where}: PostgreSQL rejected {sql[:60]!r}: {message(error)}"
-            ) from None
+            # The statement is not repeated, and neither is an answer that may quote a password.
+            secret = re.search("password", sql, re.IGNORECASE)
+            reason = "(message withheld: it may contain a password)" if secret else message(error)
+            raise PlanpinError(f"{where}: PostgreSQL rejected the statement: {reason}") from None
 
     try:
         run("BEGIN")
@@ -318,8 +370,8 @@ def session(
         if prepared:
             run(f"CREATE SCHEMA {scratch}")
             run(f"SET LOCAL search_path = {scratch}, public")
-        for path, statement in prepared:
-            run(statement, str(path))
+        for where, statement in prepared:
+            run(statement, where)
         if prepared:  # pg_dump output clears search_path
             run(f"SET LOCAL search_path = {scratch}, public")
         if analyze:

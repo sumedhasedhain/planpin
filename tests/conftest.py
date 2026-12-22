@@ -1,13 +1,14 @@
 import json
 import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from planpin import sqlite
-from planpin.plan import Catalog
+from planpin.plan import Catalog, Plan
 
 pytest_plugins = ["pytester"]
 DATA = Path(__file__).parent / "data"
@@ -17,6 +18,10 @@ CORPUS: dict[str, Any] = json.loads((DATA / "corpus.json").read_text("utf-8"))
 def recording(name: str) -> dict[str, Any]:
     data: dict[str, Any] = json.loads((DATA / "recorded" / f"{name}.json").read_text("utf-8"))
     return data
+
+
+def without_aliases(plan: Plan) -> Plan:
+    return tuple(replace(n, alias="", children=without_aliases(n.children)) for n in plan)
 
 
 @pytest.fixture

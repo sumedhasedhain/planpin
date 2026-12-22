@@ -72,6 +72,18 @@ def test_harmless_change_warns(recorded: pytest.Pytester) -> None:
     result.stdout.fnmatch_lines(["*index t_other is used instead of index t_a*"])
 
 
+def test_query_added_in_front_is_reported_as_the_new_one(recorded: pytest.Pytester) -> None:
+    source = recorded.path / "test_query_added_in_front_is_reported_as_the_new_one.py"
+    text = source.read_text()
+    first = '        watched.execute("SELECT b FROM t WHERE a = 1")\n'
+    assert first in text
+    source.write_text(text.replace(first, '        watched.execute("SELECT id FROM t")\n' + first))
+    result = recorded.runpytest()
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["NEW * page.3*"])
+    result.stdout.no_fnmatch_line("*regression*")
+
+
 def test_fewer_queries_than_recorded(recorded: pytest.Pytester) -> None:
     write(recorded, second="pass")
     result = recorded.runpytest()

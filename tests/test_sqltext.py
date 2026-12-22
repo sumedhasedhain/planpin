@@ -2,11 +2,13 @@ import pytest
 
 from planpin.errors import PlanpinError
 from planpin.sqltext import (
+    DERIVED,
     fingerprint,
     parameters,
+    plan_names,
     single_statement,
     split_statements,
-    table_names,
+    tokenize,
 )
 
 
@@ -100,8 +102,46 @@ def test_fingerprint_ignores_layout_and_comments_only() -> None:
 
 def test_table_names() -> None:
     sql = "SELECT u.id FROM Users u JOIN main.orders AS o ON u.id = o.x, tags WHERE users.a = 1"
-    names = table_names(sql, ["users", "orders", "tags"])
+    names = plan_names(sql, ["users", "orders", "tags"], {})
     assert names == {"u": {"users"}, "o": {"orders"}, "tags": {"tags"}}
+
+
+@pytest.mark.parametrize(
+    ("sql", "name", "meaning"),
+    [
+        ("SELECT * FROM (orders) AS o", "o", {"orders"}),
+        ("SELECT * FROM ((orders)) o", "o", {"orders"}),
+        ("SELECT * FROM (SELECT * FROM orders) AS o", "o", {DERIVED}),
+        ("SELECT * FROM (orders o JOIN tags t)", "t", {"tags"}),
+        ("WITH c(a) AS (SELECT 1) SELECT * FROM c", "c", {DERIVED}),
+        ("WITH c AS NOT MATERIALIZED (VALUES (1)) SELECT * FROM c x", "x", {DERIVED}),
+        ("WITH orders AS (SELECT 1) SELECT * FROM orders", "orders", {DERIVED}),
+        ("SELECT * FROM (WITH orders AS (SELECT 1) SELECT * FROM orders) z, orders", "orders",
+         {DERIVED, "orders"}),
+        ("SELECT sum(id) OVER orders FROM orders WINDOW orders AS (ORDER BY id)", "orders",
+         {"orders"}),
+        ("SELECT * FROM big", "big", {DERIVED}),
+        ("SELECT * FROM big", "b", {"orders"}),
+        ("SELECT (SELECT 1 FROM orders x), (SELECT 1 FROM tags x)", "x", {"orders", "tags"}),
+    ],
+)  # fmt: skip
+def test_what_a_name_in_a_plan_can_mean(sql: str, name: str, meaning: set[str]) -> None:
+    names = plan_names(
+        sql, ["orders", "tags"], {"big": "CREATE VIEW big AS SELECT 1 FROM orders b"}
+    )
+    assert names[name] == meaning
+
+
+@pytest.mark.parametrize("ending", ["\r", "\n", "\r\n"])
+def test_postgres_ends_a_comment_at_every_line_ending(ending: str) -> None:
+    sql = f"SELECT a FROM victim --{ending}; DELETE FROM victim WHERE a>\n0"
+    with pytest.raises(PlanpinError, match="2 statements"):
+        single_statement(sql, "postgres")
+
+
+def test_only_ascii_whitespace_separates_words() -> None:
+    assert len(tokenize("a\u00a0b", "postgres")) > 0
+    assert fingerprint("a\u00a0b", "postgres") != fingerprint("a b", "postgres")
 
 
 def test_split() -> None:

@@ -69,7 +69,7 @@ def test_versions_agree(name: str) -> None:
             "incremental_sort",
             [
                 "Limit",
-                "  partial-sort [user_id, total]",
+                "  partial-sort (last 1) [user_id, total]",
                 "    index-scan orders via idx_orders_user",
             ],
         ),

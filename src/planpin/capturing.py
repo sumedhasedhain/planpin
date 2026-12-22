@@ -1,7 +1,8 @@
 """Capture the plans of statements that an ORM or other code sends to a DB-API connection."""
 
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,7 +20,7 @@ def engine_of(connection: Any) -> str:
         return connection.planpin_engine
     if isinstance(connection, sqlite3.Connection):
         return "sqlite"
-    if type(connection).__module__.split(".")[0] in _POSTGRES_DRIVERS:
+    if _driver(connection) in _POSTGRES_DRIVERS and hasattr(connection, "cursor"):
         return "postgres"
     raise PlanpinError(
         f"planpin cannot tell which database {type(connection).__qualname__} talks to. Pass a "
@@ -27,11 +28,69 @@ def engine_of(connection: Any) -> str:
     )
 
 
-def _fetch(connection: Any, sql: str, params: Any = None) -> list[Any]:
+def _driver(connection: Any) -> str:
+    return type(connection).__module__.split(".")[0]
+
+
+def _tuples(rows: Iterable[Any]) -> list[tuple[Any, ...]]:
+    """Undo row factories that return dictionaries."""
+    return [tuple(row.values()) if isinstance(row, Mapping) else tuple(row) for row in rows]
+
+
+def _run(connection: Any, sql: str, fetch: bool = True) -> list[tuple[Any, ...]]:
+    """Run one of planpin's own statements, never a user's."""
     cursor = connection.cursor()
     try:
-        cursor.execute(sql, params) if params else cursor.execute(sql)
-        return list(cursor.fetchall())
+        cursor.execute(sql)
+        return _tuples(cursor.fetchall()) if fetch else []
+    finally:
+        cursor.close()
+
+
+@contextmanager
+def _undone(connection: Any) -> Iterator[None]:
+    """Make the server refuse changes, and take back whatever happens in here.
+
+    An open transaction of the caller continues afterwards as if nothing had happened.
+    """
+    try:
+        _run(connection, "SAVEPOINT planpin_guard", fetch=False)
+        undo = ["ROLLBACK TO SAVEPOINT planpin_guard", "RELEASE SAVEPOINT planpin_guard"]
+    except Exception:  # autocommit, so there is no transaction yet, or a failed one
+        try:
+            _run(connection, "BEGIN", fetch=False)
+        except Exception as error:
+            raise PlanpinError(
+                "planpin cannot start a transaction on this connection: "
+                f"{postgres.message(error)}. Roll back the failed one first."
+            ) from None
+        undo = ["ROLLBACK"]
+    try:
+        _run(connection, "SET LOCAL transaction_read_only = on", fetch=False)
+        yield
+    finally:
+        for sql in undo:
+            _run(connection, sql, fetch=False)
+
+
+def _explain_rows(connection: Any, statement: str, params: Any) -> list[tuple[Any, ...]]:
+    """Send EXPLAIN in a way that lets the server take one statement only."""
+    sql = "EXPLAIN (FORMAT JSON) " + statement
+    if _driver(connection) == "pg8000" and not params:
+        # cursor.execute() would use the simple protocol, which accepts several statements.
+        return _tuples(connection.execute_unnamed(sql).rows)
+    if _driver(connection) == "psycopg2" and ";" in statement:
+        # This driver has nothing but the simple protocol. Without a semicolon there can be
+        # no second statement, however the server reads quotes and comments.
+        raise PlanpinError(
+            "With psycopg2, planpin refuses statements that contain a semicolon, even inside "
+            "quotes. Pass the text as a parameter, or use psycopg 3 or pg8000."
+        )
+    cursor = connection.cursor()
+    try:
+        options = {"prepare": True} if _driver(connection) == "psycopg" else {}
+        cursor.execute(sql, params or None, **options) if options or params else cursor.execute(sql)
+        return _tuples(cursor.fetchall())
     finally:
         cursor.close()
 
@@ -39,7 +98,7 @@ def _fetch(connection: Any, sql: str, params: Any = None) -> list[Any]:
 def catalog_of(connection: Any, engine: str) -> Catalog:
     if engine == "sqlite":
         return sqlite.read_catalog(connection)
-    return postgres.read_catalog(lambda sql: _fetch(connection, sql))
+    return postgres.read_catalog(lambda sql: _run(connection, sql))
 
 
 def explain(connection: Any, engine: str, sql: str, params: Any = None) -> Explained:
@@ -47,9 +106,11 @@ def explain(connection: Any, engine: str, sql: str, params: Any = None) -> Expla
     if engine == "sqlite":
         return sqlite.explain(connection, sql, params if params is not None else ())
     statement = single_statement(sql, "postgres")
-    version = str(_fetch(connection, "SHOW server_version")[0][0]).split(" ")[0]
-    rows = _fetch(connection, "EXPLAIN (FORMAT JSON) " + statement, params)
-    return Explained("postgres", version, postgres.normalise(rows[0][0]))
+    with _undone(connection):
+        version = str(_run(connection, "SHOW server_version")[0][0]).split(" ")[0]
+        catalog = catalog_of(connection, engine)
+        rows = _explain_rows(connection, statement, params)
+    return postgres.explained(version, rows[0][0], statement, catalog)
 
 
 @dataclass(frozen=True)

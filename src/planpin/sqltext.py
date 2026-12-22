@@ -7,7 +7,7 @@ fooled by strings, quoted names or comments.
 
 import hashlib
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 from .errors import PlanpinError
@@ -27,7 +27,7 @@ class Token(NamedTuple):
 
 
 _COMMON = r"""
-    (?P<space>\s+|--[^\n]*)
+    (?P<space>[ \t\r\n\f\v]+|--{comment})
   | (?P<string>{string}'(?:[^']|'')*+')
   | (?P<name>"(?:[^"]|"")*+"{names})
   | (?P<param>{param})
@@ -39,6 +39,7 @@ _PATTERNS = {
     "sqlite": re.compile(
         _COMMON.format(
             string="",
+            comment=r"[^\n]*",
             names=r"|`(?:[^`]|``)*+`|\[[^\]]*\]",
             param=r"\?\d*|[:@$]\w+",
             ops="[^'\"`\\[]",
@@ -48,6 +49,7 @@ _PATTERNS = {
     "postgres": re.compile(
         _COMMON.format(
             string=r"[eE]'(?:[^'\\]|\\.|'')*+'|\$(?P<tag>(?:[^\W\d]\w*)?)\$.*?\$(?P=tag)\$|",
+            comment=r"[^\r\n]*",  # a lone carriage return ends the comment, too
             names="",
             param=r"\$\d+|(?<!:):[^\W\d]\w*",
             ops="::|[^'\"]",
@@ -162,41 +164,113 @@ def unquote(token: Token) -> str:
     return body if quote == "[" else body.replace(quote * 2, quote)
 
 
+DERIVED = ""  # stands for a CTE, view or FROM-subquery in the result of plan_names()
+
 # Words that can follow a table name in SQL but are never its alias.
 _NOT_ALIAS = re.compile(
     r"AS|CROSS|DEFAULT|EXCEPT|FULL|GROUP|HAVING|INDEXED|INNER|INTERSECT|JOIN|LEFT|LIMIT|NATURAL|NOT"
     r"|OFFSET|ON|ORDER|OUTER|RETURNING|RIGHT|SELECT|SET|UNION|USING|VALUES|WHERE|WINDOW",
     re.IGNORECASE,
 )
+# What can stand directly before a table name.
+_BEFORE_TABLE = re.compile(
+    r"FROM|JOIN|INTO|UPDATE|IN|ABORT|FAIL|IGNORE|REPLACE|ROLLBACK|[,(.]", re.IGNORECASE
+)
+_QUERY = {"SELECT", "VALUES", "WITH"}
 
 
-def table_names(sql: str, tables: Iterable[str]) -> dict[str, set[str]]:
-    """Map each name a SQLite plan may print (lower case) to the tables it can mean."""
-    known = {table.lower(): table for table in tables}
-    tokens = tokenize(sql, "sqlite")
-    # "WITH orders AS (...)": without a schema name, orders then means the CTE. SQLite
-    # rejects the query ("circular reference") if the CTE itself uses the bare name.
-    ctes = set()
-    for i, token in enumerate(tokens[:-2]):
-        words = [t.text.upper() for t in tokens[i + 1 : i + 5]]
-        body = [word for word in words if word not in ("NOT", "MATERIALIZED")]
-        if token.kind in ("word", "name") and body[:2] == ["AS", "("]:
-            ctes.add(unquote(token).lower())
-    found: dict[str, set[str]] = {}
+def words(sql: str, engine: str) -> frozenset[str]:
+    """Every bare word of the statement, in upper case."""
+    return frozenset(t.text.upper() for t in tokenize(sql, engine) if t.kind == "word")
+
+
+def _brackets(tokens: list[Token]) -> tuple[dict[int, int], list[int]]:
+    """Map each closing bracket to its opening one, and give every token's depth."""
+    opening: list[int] = []
+    pairs, depths = {}, []
     for i, token in enumerate(tokens):
-        if unquote(token).lower() in ctes and (i == 0 or tokens[i - 1].text != "."):
+        if token.kind == "op" and token.text == ")" and opening:
+            pairs[i] = opening.pop()
+        depths.append(len(opening))
+        if token.kind == "op" and token.text == "(":
+            opening.append(i)
+    return pairs, depths
+
+
+def _alias_after(tokens: list[Token], i: int) -> str | None:
+    following = tokens[i + 1 : i + 3]
+    explicit = bool(following) and following[0].text.upper() == "AS"
+    if len(following) <= explicit:
+        return None
+    token = following[explicit]
+    if token.kind in ("name", "string") or (
+        token.kind == "word" and not _NOT_ALIAS.fullmatch(token.text)
+    ):
+        return unquote(token).lower()
+    return None
+
+
+def _ctes(tokens: list[Token], pairs: dict[int, int], depths: list[int]) -> dict[str, bool]:
+    """Names defined by WITH; True when the definition covers the whole statement."""
+    found: dict[str, bool] = {}
+    whole = bool(tokens) and tokens[0].text.upper() == "WITH"
+    for i, token in enumerate(tokens):
+        if i == 0 or token.kind != "word" or token.text.upper() != "AS":
             continue
-        table = known.get(unquote(token).lower()) if token.kind in ("word", "name") else None
-        following = tokens[i + 1 : i + 3]
-        if table is None or (following and following[0].text == "."):
+        body = i + 1
+        while body < len(tokens) and tokens[body].text.upper() in ("NOT", "MATERIALIZED"):
+            body += 1
+        start = [t.text.upper() for t in tokens[body : body + 2]]
+        if len(start) < 2 or start[0] != "(" or start[1] not in _QUERY:
             continue
-        explicit = bool(following) and following[0].text.upper() == "AS"
-        candidate = following[explicit] if len(following) > explicit else None
-        if candidate and (
-            candidate.kind in ("name", "string")
-            or (candidate.kind == "word" and not _NOT_ALIAS.fullmatch(candidate.text))
-        ):
-            found.setdefault(unquote(candidate).lower(), set()).add(table)
-        else:
-            found.setdefault(table.lower(), set()).add(table)
+        name = i - 1
+        if name in pairs:  # WITH n(a, b) AS (...)
+            name = pairs[name] - 1
+        if name >= 0 and tokens[name].kind in ("word", "name"):
+            key = unquote(tokens[name]).lower()
+            found[key] = found.get(key, True) and whole and depths[name] == 0
+    return found
+
+
+def plan_names(sql: str, tables: Iterable[str], views: Mapping[str, str]) -> dict[str, set[str]]:
+    """Map each name a SQLite plan may print (lower case) to everything it can stand for.
+
+    That is a set of tables, plus DERIVED. More than one entry means that the plan text
+    does not tell which is meant, and a name that is missing is one this function could not
+    explain. Callers must treat both as a possible scan of a table.
+    """
+    known = {table.lower(): table for table in tables}
+    view_sql = {name.lower(): text for name, text in views.items()}
+    found: dict[str, set[str]] = {}
+    queue, done = [sql], set()
+    while queue:
+        tokens = tokenize(queue.pop(), "sqlite")
+        pairs, depths = _brackets(tokens)
+        ctes = _ctes(tokens, pairs, depths)
+        for i, token in enumerate(tokens):
+            if i in pairs:  # "(SELECT ...) AS x", but also "(orders) AS x"
+                alias = _alias_after(tokens, i)
+                inner = [t for t in tokens[pairs[i] : i] if t.text != "("]
+                if alias and inner:
+                    named = {known[n] for t in inner if (n := unquote(t).lower()) in known}
+                    subquery = inner[0].text.upper() in _QUERY
+                    found.setdefault(alias, set()).update({DERIVED} if subquery else named)
+                continue
+            if token.kind not in ("word", "name", "string") or i == 0:
+                continue
+            before = tokens[i - 1].text
+            following = tokens[i + 1].text if i + 1 < len(tokens) else ""
+            if not _BEFORE_TABLE.fullmatch(before) or following == ".":
+                continue
+            name = unquote(token).lower()
+            meaning = {known[name]} if name in known else set()
+            if name in view_sql:
+                meaning.add(DERIVED)
+                if name not in done:
+                    done.add(name)
+                    queue.append(view_sql[name])
+            if name in ctes and before != ".":
+                meaning = {DERIVED} if ctes[name] else meaning | {DERIVED}
+            if meaning:
+                found.setdefault(_alias_after(tokens, i) or name, set()).update(meaning)
     return found

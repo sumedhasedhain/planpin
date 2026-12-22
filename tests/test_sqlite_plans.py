@@ -1,6 +1,7 @@
 """Normalisation, checked against plans recorded from real SQLite versions."""
 
 import sqlite3
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -8,9 +9,9 @@ import pytest
 from planpin import plan as p
 from planpin import sqlite
 from planpin.errors import PlanpinError
-from planpin.plan import Catalog, Node, Plan, render, without_aliases
+from planpin.plan import Catalog, Node, Plan, render
 
-from .conftest import CORPUS, recording
+from .conftest import CORPUS, recording, without_aliases
 
 OLDEST = "3.28.0"
 VERSIONS = ["3.28.0", "3.35.0", "3.39.3", "3.45.2", "3.54.1"]
@@ -33,9 +34,22 @@ def recorded(version: str, name: str, catalog: Catalog) -> Plan:
     return sqlite.normalise(rows, QUERIES[name], catalog)
 
 
+def without_sort_counts(plan: Plan) -> Plan:
+    """Older versions do not say how many columns a partial sort still has to sort."""
+    return tuple(
+        replace(
+            node,
+            terms=() if node.kind == p.PARTIAL_SORT else node.terms,
+            children=without_sort_counts(node.children),
+        )
+        for node in plan
+    )
+
+
 @pytest.mark.parametrize("name", QUERIES)
 def test_versions_agree(name: str, catalog: Catalog) -> None:
     plans = {version: recorded(version, name, catalog) for version in VERSIONS}
+    plans = {version: without_sort_counts(plan) for version, plan in plans.items()}
     differing = [v for v in VERSIONS if without_aliases(plans[v]) != without_aliases(plans[OLDEST])]
     assert bool(differing) == (name in REAL_DIFFERENCES), differing
 
@@ -106,7 +120,7 @@ def test_running_sqlite_is_recognised(corpus_db: sqlite3.Connection) -> None:
     ],
 )
 def test_known_plans(version: str, name: str, expected: list[str], catalog: Catalog) -> None:
-    assert render(recorded(version, name, catalog)) == expected
+    assert render(without_sort_counts(recorded(version, name, catalog))) == expected
 
 
 def explain(connection: sqlite3.Connection, sql: str) -> list[str]:
@@ -121,7 +135,7 @@ def test_alias_without_index_names_the_table(corpus_db: sqlite3.Connection) -> N
 
 
 def test_cte_that_shadows_a_table_does_not_hide_its_scan(corpus_db: sqlite3.Connection) -> None:
-    for source, line in (("main.orders", "orders"), ("orders x", "orders as x")):
+    for source, line in (("main.orders", "orders"), ("orders x", "x")):
         name = "x" if source == "orders x" else "orders"
         sql = (
             f"WITH {name} AS MATERIALIZED (SELECT * FROM {source} WHERE total = 1) "
@@ -138,7 +152,7 @@ def test_view_is_seen_through(corpus_db: sqlite3.Connection) -> None:
 def test_max_of_the_rowid_is_not_a_scan(corpus_db: sqlite3.Connection) -> None:
     for sql in ("SELECT max(id) FROM users", 'SELECT min(u."id") FROM users u'):
         (line,) = explain(corpus_db, sql)
-        assert "via PRIMARY KEY [first or last row]" in line
+        assert "via PRIMARY KEY [first or last entry]" in line
 
 
 def test_virtual_table(corpus_db: sqlite3.Connection) -> None:

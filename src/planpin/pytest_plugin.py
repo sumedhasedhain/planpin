@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 
 from . import capturing as cap
-from . import snapshot
+from . import snapshot, sqltext
 
 
 class PlanChangeWarning(UserWarning):
-    """A plan changed in a way that is not a regression."""
+    """A plan changed for the better or harmlessly, or a part of the work is invisible."""
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -43,26 +43,53 @@ class Planpin:
     def watch(self, name: str, connection: Any) -> Iterator[cap.Capture]:
         """Compare the plan of every distinct statement sent through the yielded connection.
 
-        The first is stored as `name`, later ones as `name.2`, `name.3` and so on.
+        The first is stored as `name`, later ones as `name.2`, `name.3` and so on. A statement
+        is compared with the snapshot of the same text, wherever it was in the sequence.
         """
         wrapped = cap.capture(connection)
         yield wrapped
         plans = wrapped.planpin_plans
         if not plans:
             pytest.fail(f"planpin: no query was sent through the connection in {name!r}")
-        named = {name if i == 1 else f"{name}.{i}": item for i, item in enumerate(plans, 1)}
-        extra = snapshot.path_for(self.directory, f"{name}.{len(plans) + 1}")
-        if extra.exists():
-            if not self.update:
-                pytest.fail(
-                    f"planpin: {name!r} now sends {len(plans)} distinct queries, fewer than "
-                    "recorded. If intended, run pytest with --planpin-update."
-                )
-            number = len(plans) + 1
-            while (extra := snapshot.path_for(self.directory, f"{name}.{number}")).exists():
-                extra.unlink()
-                number += 1
-        self._compare(named, connection, wrapped.planpin_engine)
+        engine = wrapped.planpin_engine
+
+        recorded: dict[str, snapshot.Snapshot] = {}
+        while old := snapshot.load(self._path(name, len(recorded) + 1)):
+            recorded[self._numbered(name, len(recorded) + 1)] = old
+        if self.update:
+            for number in range(len(plans) + 1, len(recorded) + 1):
+                self._path(name, number).unlink()
+            numbered = {self._numbered(name, i): item for i, item in enumerate(plans, 1)}
+            self._compare(numbered, connection, engine)
+            return
+
+        named: dict[str, cap.Captured] = {}
+        rest = []
+        for item in plans:
+            text = sqltext.fingerprint(item.sql, engine)
+            same = [n for n, old in recorded.items() if old.sql_sha256 == text and n not in named]
+            if same:
+                named[same[0]] = item
+            else:
+                rest.append(item)
+        free = [n for n in recorded if n not in named]
+        total = len(recorded)
+        for item in rest:  # changed or new statements, in the order they were sent
+            total += not free
+            named[free.pop(0) if free else self._numbered(name, total)] = item
+        self._compare(named, connection, engine)
+        if free:
+            pytest.fail(
+                f"planpin: {name!r} now sends {len(plans)} distinct queries, fewer than "
+                "recorded. If intended, run pytest with --planpin-update."
+            )
+
+    @staticmethod
+    def _numbered(name: str, number: int) -> str:
+        return name if number == 1 else f"{name}.{number}"
+
+    def _path(self, name: str, number: int) -> Path:
+        return snapshot.path_for(self.directory, self._numbered(name, number))
 
     def _compare(self, plans: dict[str, cap.Captured], connection: Any, engine: str) -> None:
         catalog = cap.catalog_of(connection, engine)
@@ -78,7 +105,7 @@ class Planpin:
             text = "\n".join([*snapshot.report(result), "  " + snapshot.printable(item.sql)])
             if result.failed:
                 failures.append(text)
-            elif result.findings:
+            elif result.findings or result.notes:
                 warnings.warn(PlanChangeWarning(text), stacklevel=4)
         if failures:
             hint = "If this is intended, run pytest with --planpin-update and commit the snapshots."

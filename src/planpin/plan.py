@@ -1,7 +1,7 @@
 """The engine-independent plan that gets compared and stored."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import PlanpinError
@@ -15,7 +15,8 @@ VIRTUAL = "virtual"  # virtual table or table-valued function
 ACCESS = frozenset({FULL_SCAN, INDEX_SCAN, SEARCH, AUTO_INDEX, VIRTUAL})
 # Sorting
 SORT = "sort"
-PARTIAL_SORT = "partial-sort"  # an index already delivers part of the order
+PARTIAL_SORT = "partial-sort"  # an index already delivers part of the order; the number of
+# columns left to sort is in Node.terms where the database tells it
 # Everything else
 JOIN = "join"
 STEP = "step"
@@ -23,6 +24,7 @@ UNKNOWN = "unknown"  # a line this version of planpin does not recognise
 KINDS = ACCESS | {SORT, PARTIAL_SORT, JOIN, STEP, UNKNOWN}
 
 PRIMARY_KEY = "PRIMARY KEY"  # stands in for an index name on rowid and WITHOUT ROWID lookups
+ONE_END = "first or last entry"  # min() and max() that stop at the first hit
 MAX_DEPTH = 200
 
 
@@ -97,10 +99,6 @@ def walk(plan: Plan, parent: Node | None = None) -> Iterator[tuple[Node, Node | 
         yield from walk(node.children, node)
 
 
-def without_aliases(plan: Plan) -> Plan:
-    return tuple(replace(n, alias="", children=without_aliases(n.children)) for n in plan)
-
-
 def render(plan: Plan, indent: int = 0) -> list[str]:
     lines = []
     for node in plan:
@@ -110,14 +108,55 @@ def render(plan: Plan, indent: int = 0) -> list[str]:
 
 
 @dataclass(frozen=True)
+class IndexDef:
+    """An index as the database defines it. A primary key is described the same way."""
+
+    table: str
+    definition: str  # everything that matters, as text: "(customer, day DESC) WHERE ..."
+    columns: tuple[str, ...]  # column names or expressions, in order
+    where: str = ""  # only rows that satisfy this are in the index
+    single: bool = False  # equality on all columns can match one row at most
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"table": self.table, "definition": self.definition}
+        out["columns"] = list(self.columns)
+        if self.where:
+            out["where"] = self.where
+        if self.single:
+            out["single"] = True
+        return out
+
+
+def index_from_dict(data: Any) -> IndexDef:
+    if not isinstance(data, dict):
+        raise PlanpinError("it contains a malformed index")
+    texts = [data.get("table"), data.get("definition"), data.get("where", "")]
+    columns = data.get("columns")
+    if (
+        not all(isinstance(text, str) for text in texts)
+        or not isinstance(columns, list)
+        or not all(isinstance(column, str) for column in columns)
+    ):
+        raise PlanpinError("it contains a malformed index")
+    table, definition, where = map(str, texts)
+    return IndexDef(table, definition, tuple(columns), where, data.get("single") is True)
+
+
+def index_key(node: Node) -> str:
+    """The name under which Catalog.indexes describes what a node reads through."""
+    return f"{node.table} {PRIMARY_KEY}" if node.index == PRIMARY_KEY else node.index
+
+
+@dataclass(frozen=True)
 class Catalog:
     """What currently exists in the database, for naming tables and explaining changes."""
 
-    tables: frozenset[str] = frozenset()
-    index_tables: dict[str, str] = field(default_factory=dict)
-    index_columns: dict[str, str] = field(default_factory=dict)
-    integer_keys: dict[str, str] = field(default_factory=dict)  # SQLite rowid alias per table
-    views: dict[str, str] = field(default_factory=dict)  # view name -> SQL
+    columns: dict[str, frozenset[str]] = field(default_factory=dict)  # table -> column names
+    indexes: dict[str, IndexDef] = field(default_factory=dict)
+    views: dict[str, str] = field(default_factory=dict)  # view name -> SQL (SQLite)
+    roots: dict[tuple[int, int], str] = field(default_factory=dict)  # SQLite root page -> table
+    triggers: frozenset[str] = frozenset()  # tables whose changes start triggers
+    referenced: frozenset[str] = frozenset()  # tables that foreign keys point to, if unchecked
 
 
 @dataclass(frozen=True)
@@ -125,3 +164,11 @@ class Explained:
     engine: str
     engine_version: str
     plan: Plan
+    indexes: dict[str, IndexDef] = field(default_factory=dict)  # those the plan uses
+    words: frozenset[str] = frozenset()  # of the statement and the views in it
+    notes: tuple[str, ...] = ()  # work that EXPLAIN does not show
+
+
+def used_indexes(plan: Plan, catalog: Catalog) -> dict[str, IndexDef]:
+    keys = {index_key(node) for node, _ in walk(plan) if node.index}
+    return {key: catalog.indexes[key] for key in sorted(keys) if key in catalog.indexes}

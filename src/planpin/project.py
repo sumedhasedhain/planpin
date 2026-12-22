@@ -211,7 +211,7 @@ def _open(config: Config) -> Iterator[tuple[Explainer, Catalog]]:
             yield lambda sql, params: sqlite.explain(connection, sql, params, catalog), catalog
     else:
         with postgres.session(scripts, config.analyze, config.url_env, config.settings) as session:
-            yield session.explain, session.catalog()
+            yield session.explain, session.catalog
 
 
 def explain_all(

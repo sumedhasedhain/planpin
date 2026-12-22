@@ -11,9 +11,9 @@ from . import diff, sqltext
 from . import plan as p
 from .diff import Finding
 from .errors import PlanpinError
-from .plan import Catalog, Explained, Plan
+from .plan import Catalog, Explained, IndexDef, Plan
 
-FORMAT = 1
+FORMAT = 2  # 1 had no index definitions
 MAX_SNAPSHOT = 1_000_000
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 
@@ -27,6 +27,10 @@ class Snapshot:
     sql_sha256: str
     plan: Plan
     settings: dict[str, str] = field(default_factory=dict)
+    indexes: dict[str, IndexDef] = field(default_factory=dict)
+    # Not stored: only needed for the current plan.
+    words: frozenset[str] = frozenset()
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,9 @@ def make(explained: Explained, sql: str, settings: Mapping[str, str] | None = No
         fingerprint,
         explained.plan,
         dict(settings or {}),
+        explained.indexes,
+        explained.words,
+        explained.notes,
     )
 
 
@@ -75,18 +82,19 @@ def load(path: Path) -> Snapshot | None:
             raise PlanpinError("it is not a JSON object")
         if data.get("planpin") != FORMAT:
             raise PlanpinError(f"its format is {data.get('planpin')!r}, not {FORMAT}")
-        settings = data.get("settings", {})
+        settings, indexes = data.get("settings", {}), data.get("indexes", {})
         engine, version, sha = (data.get(k) for k in ("engine", "engine_version", "sql_sha256"))
         if (
             not all(isinstance(text, str) for text in (engine, version, sha))
             or not isinstance(data.get("plan"), list)
             or not isinstance(settings, dict)
+            or not isinstance(indexes, dict)
         ):
             raise PlanpinError("a required field is missing or has the wrong type")
         plan = tuple(p.node_from_dict(node) for node in data["plan"])
-        return Snapshot(
-            str(engine), str(version), str(sha), plan, {str(k): str(v) for k, v in settings.items()}
-        )
+        clean = {str(key): str(value) for key, value in settings.items()}
+        known = {str(name): p.index_from_dict(index) for name, index in indexes.items()}
+        return Snapshot(str(engine), str(version), str(sha), plan, clean, known)
     except FileNotFoundError:
         return None
     except (PlanpinError, ValueError, RecursionError) as error:
@@ -107,6 +115,8 @@ def save(path: Path, name: str, snapshot: Snapshot) -> None:
     if snapshot.settings:
         data["settings"] = dict(sorted(snapshot.settings.items()))
     data["plan"] = [node.to_dict() for node in snapshot.plan]
+    if snapshot.indexes:
+        data["indexes"] = {name: item.to_dict() for name, item in snapshot.indexes.items()}
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -114,11 +124,9 @@ def save(path: Path, name: str, snapshot: Snapshot) -> None:
 
 def is_current(old: Snapshot | None, new: Snapshot) -> bool:
     """True when saving would change nothing but the recorded engine version."""
-    return old is not None and (old.engine, old.sql_sha256, old.plan, old.settings) == (
-        new.engine,
-        new.sql_sha256,
-        new.plan,
-        new.settings,
+    return old is not None and (
+        (old.engine, old.sql_sha256, old.plan, old.settings, old.indexes)
+        == (new.engine, new.sql_sha256, new.plan, new.settings, new.indexes)
     )
 
 
@@ -131,16 +139,26 @@ def compare(
             for node, _ in p.walk(new.plan)
             if node.kind in (p.FULL_SCAN, p.AUTO_INDEX)
         )
-        return Result(name, NEW, notes=scans, where=where)
+        return Result(name, NEW, notes=scans + new.notes, where=where)
     if old.engine != new.engine:
         raise PlanpinError(
             f"The snapshot of {name} was recorded on {old.engine}, but this run uses {new.engine}."
         )
     same_sql = old.sql_sha256 == new.sql_sha256
-    findings = tuple(diff.compare(old.plan, new.plan, new.engine, catalog, same_sql))
+    findings = tuple(
+        diff.compare(
+            old.plan,
+            new.plan,
+            new.engine,
+            catalog,
+            same_sql=same_sql,
+            old_indexes=old.indexes,
+            words=new.words,
+        )
+    )
     if not findings:
-        return Result(name, OK, where=where)
-    notes = []
+        return Result(name, OK, notes=new.notes, where=where)
+    notes = list(new.notes)
     if not same_sql:
         notes.append("The query text has changed since the snapshot was recorded.")
     if old.engine_version != new.engine_version:
@@ -150,7 +168,7 @@ def compare(
         )
     if old.settings != new.settings:
         notes.append("The planner settings differ from those the snapshot was recorded with.")
-    failed = any(finding.severity == diff.REGRESSION for finding in findings)
+    failed = any(finding.severity in diff.FAILING for finding in findings)
     return Result(name, FAILED if failed else CHANGED, findings, tuple(notes), where)
 
 

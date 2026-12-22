@@ -1,5 +1,5 @@
 {
-  "planpin": 1,
+  "planpin": 2,
   "query": "orders_of_customer",
   "engine": "sqlite",
   "engine_version": "3.50.4",
@@ -13,5 +13,15 @@
         "customer_id=?"
       ]
     }
-  ]
+  ],
+  "indexes": {
+    "idx_orders_customer": {
+      "table": "orders",
+      "definition": "(customer_id, placed_on)",
+      "columns": [
+        "customer_id",
+        "placed_on"
+      ]
+    }
+  }
 }

@@ -5,13 +5,14 @@ compiled to WebAssembly) where no server is installed.
 """
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
 
-from planpin import capture, plan, postgres, project
-from planpin.capturing import catalog_of
+from planpin import capture, capturing, plan, postgres, project
 from planpin.cli import main
 from planpin.errors import PlanpinError
 
@@ -97,27 +98,143 @@ def test_failing_query_does_not_stop_the_others(shop: Path) -> None:
     assert 'column "nope" does not exist' in results[0].notes[0]
 
 
-def test_capture_on_a_db_api_connection() -> None:
-    import pg8000.dbapi
-
+def connect(driver: str) -> Any:
+    module = pytest.importorskip(driver, exc_type=ImportError)
     url = urlsplit(os.environ[URL_ENV])
-    connection = pg8000.dbapi.connect(
-        url.username,
+    name = "dbname" if driver == "psycopg2" else "database"
+    return module.connect(
+        user=url.username,
         host=url.hostname,
         port=url.port or 5432,
         password=url.password,
-        database=url.path.strip("/"),
+        **{name: url.path.strip("/")},
     )
+
+
+DRIVERS = ["pg8000.dbapi", "psycopg2"]
+
+
+@pytest.fixture(params=DRIVERS)
+def connection(request: pytest.FixtureRequest) -> Iterator[Any]:
+    connection = connect(request.param)
     try:
-        wrapped = capture(connection)
-        cursor = wrapped.cursor()
-        cursor.execute("CREATE TEMP TABLE pp_t (id integer PRIMARY KEY)")
-        cursor.execute("SELECT * FROM pp_t WHERE id = %s", (1,))
-        assert cursor.fetchall() == ()
-        (captured,) = wrapped.planpin_plans
-        assert captured.explained.engine == "postgres"
-        assert [n.table for n, _ in plan.walk(captured.explained.plan) if n.table] == ["pp_t"]
-        assert "pp_t_pkey" in catalog_of(connection, "postgres").index_tables
-        connection.rollback()
+        yield connection
     finally:
         connection.close()
+
+
+def run(connection: Any, sql: str) -> list[Any]:
+    cursor = connection.cursor()
+    cursor.execute(sql)
+    rows = [tuple(row) for row in cursor.fetchall()] if cursor.description else []
+    cursor.close()
+    return rows
+
+
+# What the tokenizer has to find, and the same with the tokenizer switched off.
+SMUGGLED = [
+    "SELECT a FROM victim --\r; DELETE FROM victim WHERE a>\n0",
+    "SELECT a FROM victim; DELETE FROM victim; COMMIT",
+    "SELECT a FROM victim; COMMIT; DELETE FROM victim",
+]
+
+
+@pytest.mark.parametrize("autocommit", [True, False])
+@pytest.mark.parametrize("sql", SMUGGLED)
+@pytest.mark.parametrize("tokenizer", ["on", "off"])
+def test_a_second_statement_never_reaches_the_table(
+    connection: Any, sql: str, autocommit: bool, tokenizer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if tokenizer == "off":
+        monkeypatch.setattr(capturing, "single_statement", lambda text, engine: text)
+    connection.autocommit = True
+    run(connection, "DROP TABLE IF EXISTS victim")
+    run(connection, "CREATE TABLE victim AS SELECT 1 AS a UNION ALL SELECT 2")
+    connection.autocommit = autocommit
+    try:
+        with pytest.raises(
+            Exception, match=r"2 statements|3 statements|multiple commands|semicolon"
+        ):
+            capturing.explain(connection, "postgres", sql)
+        assert run(connection, "SELECT count(*) FROM victim") == [(2,)]
+    finally:
+        if not autocommit:
+            connection.rollback()
+        connection.autocommit = True
+        run(connection, "DROP TABLE victim")
+
+
+def test_a_function_cannot_write_while_the_query_is_planned(connection: Any) -> None:
+    """PostgreSQL runs IMMUTABLE functions of constants for EXPLAIN, too."""
+    connection.autocommit = True
+    run(connection, "DROP TABLE IF EXISTS victim")
+    run(connection, "CREATE TABLE victim (a int)")
+    run(
+        connection,
+        "CREATE OR REPLACE FUNCTION pp_sneaky(int) RETURNS int IMMUTABLE LANGUAGE plpgsql AS "
+        "$$ BEGIN EXECUTE 'INSERT INTO victim VALUES (1)'; RETURN $1; END $$",
+    )
+    try:
+        with pytest.raises(Exception, match=r"read-only|not allowed in a non-volatile"):
+            capturing.explain(connection, "postgres", "SELECT * FROM victim WHERE a = pp_sneaky(1)")
+        assert run(connection, "SELECT count(*) FROM victim") == [(0,)]
+    finally:
+        run(connection, "DROP FUNCTION pp_sneaky(int)")
+        run(connection, "DROP TABLE victim")
+
+
+def test_an_open_transaction_goes_on_undisturbed(connection: Any) -> None:
+    run(connection, "CREATE TEMP TABLE pp_t (id integer PRIMARY KEY)")
+    captured = capturing.explain(connection, "postgres", "SELECT * FROM pp_t WHERE id = %s", (1,))
+    assert captured.indexes["pp_t_pkey"].columns == ("id",)
+    with pytest.raises(Exception, match="nope"):
+        capturing.explain(connection, "postgres", "SELECT nope FROM pp_t")
+    run(connection, "INSERT INTO pp_t VALUES (1)")  # still writable, and the table still there
+    assert run(connection, "SELECT * FROM pp_t") == [(1,)]
+    connection.rollback()
+    assert run(connection, "SELECT to_regclass('pp_t')") == [(None,)]
+    connection.rollback()
+
+
+def test_capture_on_a_db_api_connection(connection: Any) -> None:
+    wrapped = capture(connection)
+    cursor = wrapped.cursor()
+    cursor.execute("CREATE TEMP TABLE pp_t (id integer PRIMARY KEY)")
+    cursor.execute("SELECT * FROM pp_t WHERE id = %s", (1,))
+    assert len(cursor.fetchall()) == 0
+    (captured,) = wrapped.planpin_plans
+    assert captured.explained.engine == "postgres"
+    assert [n.table for n, _ in plan.walk(captured.explained.plan) if n.table] == ["pp_t"]
+    connection.rollback()
+
+
+def test_partial_index_and_invisible_work(shop: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = ["--config", str(shop / "planpin.toml")]
+    schema = shop / "schema.sql"
+    schema.write_text(
+        SCHEMA
+        + "CREATE INDEX pp_partial ON pp_orders (id) WHERE note = 'x';\n"
+        + "CREATE TABLE pp_lines (order_id integer REFERENCES pp_orders);\n"
+    )
+    (shop / "queries" / "q.sql").write_text(
+        "-- name: q\nSELECT customer_id FROM pp_orders WHERE note = 'x';\n"
+        "-- name: d\nDELETE FROM pp_orders WHERE id = 1;\n"
+    )
+    assert main(["update", *config]) == 0
+    schema.write_text(schema.read_text().replace("CREATE INDEX pp_partial", "-- "))
+    capsys.readouterr()
+    assert main(["check", *config]) == 1
+    out = capsys.readouterr().out
+    assert "pp_orders: index pp_partial no longer limits what is read" in out
+    assert "pp_orders has triggers or foreign keys" in out
+
+
+def test_a_rejected_statement_is_not_repeated(
+    shop: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (shop / "schema.sql").open("a") as schema:
+        schema.write("CREATE ROLE x BADOPT PASSWORD 'S3cretPw';")
+    assert main(["check", "--config", str(shop / "planpin.toml")]) == 2
+    captured = capsys.readouterr()
+    assert "S3cretPw" not in captured.out + captured.err
+    assert "schema.sql:5: PostgreSQL rejected the statement" in captured.err
