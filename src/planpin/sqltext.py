@@ -174,8 +174,18 @@ def table_names(sql: str, tables: Iterable[str]) -> dict[str, set[str]]:
     """Map each name a SQLite plan may print (lower case) to the tables it can mean."""
     known = {table.lower(): table for table in tables}
     tokens = tokenize(sql, "sqlite")
+    # "WITH orders AS (...)": without a schema name, orders then means the CTE. SQLite
+    # rejects the query ("circular reference") if the CTE itself uses the bare name.
+    ctes = set()
+    for i, token in enumerate(tokens[:-2]):
+        words = [t.text.upper() for t in tokens[i + 1 : i + 5]]
+        body = [word for word in words if word not in ("NOT", "MATERIALIZED")]
+        if token.kind in ("word", "name") and body[:2] == ["AS", "("]:
+            ctes.add(unquote(token).lower())
     found: dict[str, set[str]] = {}
     for i, token in enumerate(tokens):
+        if unquote(token).lower() in ctes and (i == 0 or tokens[i - 1].text != "."):
+            continue
         table = known.get(unquote(token).lower()) if token.kind in ("word", "name") else None
         following = tokens[i + 1 : i + 3]
         if table is None or (following and following[0].text == "."):

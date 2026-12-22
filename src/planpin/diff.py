@@ -1,5 +1,6 @@
 """Compare two plans and say what changed in plain language."""
 
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -81,8 +82,12 @@ def _real_terms(node: Node) -> set[str]:
     return {term for term in node.terms if not term.startswith("ANY(")}  # ANY() is a skip-scan
 
 
-def _change(old: Node, new: Node, why: Callable[[Node], str]) -> Finding:
-    """Judge one table access that turned into another."""
+def _columns(node: Node) -> set[str]:
+    return {re.split(r"[=<>]", term, maxsplit=1)[0].strip() for term in _real_terms(node)}
+
+
+def _change(old: Node, new: Node, why: Callable[[Node], str], gone: bool) -> Finding:
+    """Judge one table access that turned into another. `gone`: the old index was dropped."""
     table = new.table or old.table
     before_after = (f"Before: {describe(old)}.", f"Now:    {describe(new)}.")
 
@@ -103,11 +108,19 @@ def _change(old: Node, new: Node, why: Callable[[Node], str]) -> Finding:
         if lost and _real_terms(new) < _real_terms(old):
             title = f"{table}: {_through(new)} narrows the search by fewer columns"
             detail = f"No longer used to narrow the search: {', '.join(sorted(lost))}."
-            return Finding(REGRESSION, title, (*before_after, detail))
+            reason = (why(old),) if old.index != new.index else ()
+            return Finding(REGRESSION, title, (*before_after, detail, *reason))
         if old.index != new.index:
-            details = before_after if old.terms != new.terms else (*before_after, "Same columns.")
             title = f"{table}: {_through(new)} is used instead of {_through(old)}"
-            return Finding(WARNING, title, details)
+            if not lost:
+                note = "Same columns." if old.terms == new.terms else "No column was lost."
+                return Finding(WARNING, title, (*before_after, note, why(old)))
+            # With the old index still there, the planner preferred the new one. With it gone,
+            # the planner had to make do with what was left.
+            return Finding(REGRESSION if gone else WARNING, title, (*before_after, why(old)))
+        if _columns(old) - _columns(new):
+            title = f"{table}: {_through(new)} is searched by other columns than before"
+            return Finding(REGRESSION, title, before_after)
         if old.covering and not new.covering:
             title = f"{table}: {_through(new)} no longer holds every column the query needs"
             note = "Each match now also needs a read of the table."
@@ -263,7 +276,12 @@ def compare(
     current = catalog or Catalog()
     pairs, gone, added = _pair_accesses(old, new)
     findings = [
-        _change(before, after, lambda node: _why_not(node, current, engine, same_sql))
+        _change(
+            before,
+            after,
+            lambda node: _why_not(node, current, engine, same_sql),
+            before.index not in (*current.index_tables, p.PRIMARY_KEY, "ctid"),
+        )
         for before, after in pairs
     ]
     for node in added:

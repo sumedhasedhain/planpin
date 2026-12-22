@@ -172,6 +172,46 @@ def test_url_is_never_shown(
     assert SECRET not in captured.out + captured.err
 
 
+class FakeConnection:
+    """Rejects one kind of statement the way pg8000 does."""
+
+    def __init__(self, rejected: str) -> None:
+        self.rejected = rejected
+        self.closed = False
+
+    def run(self, sql: str, **_: str) -> list[list[str]]:
+        if sql.startswith(self.rejected):
+            raise RuntimeError({"S": "ERROR", "M": "permission denied"})
+        return [["17.0"]]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    "rejected", ["BEGIN", "CREATE SCHEMA", "ANALYZE", "SHOW", "\nSELECT i.rel"]
+)
+def test_setup_problems_exit_with_2(
+    rejected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    from planpin.cli import main
+
+    connection = FakeConnection(rejected)
+    monkeypatch.setattr(postgres, "_connect", lambda *_: connection)
+    monkeypatch.setenv("PLANPIN_DATABASE_URL", "postgresql://u@h/d")
+    (tmp_path / "queries").mkdir()
+    (tmp_path / "queries" / "q.sql").write_text("-- name: a\nSELECT 1")
+    (tmp_path / "s.sql").write_text("CREATE TABLE t (id integer)")
+    config = tmp_path / "planpin.toml"
+    config.write_text('engine = "postgres"\nschema = "s.sql"\nanalyze = true')
+    assert main(["check", "--config", str(config)]) == 2
+    assert "permission denied" in capsys.readouterr().err
+    assert connection.closed
+
+
 def test_missing_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PLANPIN_X", raising=False)
     with (

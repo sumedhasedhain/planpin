@@ -98,11 +98,14 @@ class _Normaliser:
             base = name if name.lower() in self.tables else name.split(" AS ", 1)[0]
             return base.lower() not in self.tables
         name = name.lower()
-        if name not in self.derived:
+        if name.startswith(("main.", "temp.", "sqlite_")):
             return False
+        used = name in self.names or name in self.view_names
+        if name not in self.derived:
+            # The alias of a CTE or view: no stored table goes by this name.
+            return not used and name not in self.tables
         # "WITH x AS (SELECT * FROM orders AS x)": inside the CTE, x means the table.
-        shadows_table = name in self.names or name in self.tables
-        return not (shadows_table and name in enclosing)
+        return not (used and name in enclosing)
 
     def access(self, verb: str, rest: str, enclosing: frozenset[str]) -> Node:
         rest = re.sub(r" EXISTS(?= USING |$)", "", rest).removesuffix(" LEFT-JOIN")
@@ -150,7 +153,9 @@ class _Normaliser:
         if match := _PLAIN_STEP.fullmatch(text):
             return Node(p.STEP, detail=match["step"])
         if match := _BLOOM.fullmatch(text):
-            return Node(p.STEP, detail=f"BLOOM FILTER ON {self.resolve(match['name'])[0]}")
+            derived = self.is_derived(match["name"], enclosing)
+            on = "SUBQUERY" if derived else self.resolve(match["name"])[0]
+            return Node(p.STEP, detail=f"BLOOM FILTER ON {on}")
         if match := re.fullmatch(r"RIGHT-JOIN (.+)", text):
             return Node(p.STEP, detail=f"RIGHT-JOIN {self.resolve(match[1])[0]}")
         if match := _FOR_IN.fullmatch(text):

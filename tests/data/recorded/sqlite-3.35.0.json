@@ -598,6 +598,102 @@
     "SEARCH TABLE line items USING INDEX idx line order (order_id=?)"
    ]
   ],
+  "aliased_cte": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 1"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    35,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS r"
+   ],
+   [
+    50,
+    0,
+    0,
+    "SEARCH SUBQUERY 1 AS s USING AUTOMATIC COVERING INDEX (id=?)"
+   ]
+  ],
+  "aliased_view": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 2"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    35,
+    0,
+    0,
+    "SCAN SUBQUERY 2 AS n"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN SUBQUERY 3 AS m"
+   ]
+  ],
+  "cte_named_like_a_table": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 1"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    35,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS o"
+   ],
+   [
+    50,
+    0,
+    0,
+    "SEARCH SUBQUERY 1 AS p USING AUTOMATIC COVERING INDEX (id=?)"
+   ]
+  ],
   "values": [
    [
     1,

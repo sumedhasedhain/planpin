@@ -8,7 +8,8 @@
       "CREATE INDEX idx_orders_user ON orders(user_id, status)",
       "CREATE INDEX idx_orders_created ON orders(created)",
       "CREATE INDEX idx_users_city ON users(city)",
-      "CREATE INDEX \"idx line order\" ON \"line items\"(order_id)"
+      "CREATE INDEX \"idx line order\" ON \"line items\"(order_id)",
+      "CREATE VIEW newest AS SELECT * FROM orders ORDER BY total LIMIT 5"
     ],
     "queries": {
       "full_scan": "SELECT * FROM orders WHERE total > 5",
@@ -48,6 +49,9 @@
       "max_without_index": "SELECT max(total) FROM orders",
       "count_star": "SELECT count(*) FROM users",
       "quoted_names": "SELECT * FROM \"line items\" WHERE order_id = 3",
+      "aliased_cte": "WITH recent AS (SELECT * FROM orders ORDER BY total LIMIT 5) SELECT * FROM recent r JOIN recent s ON s.id = r.id",
+      "aliased_view": "SELECT * FROM newest n JOIN newest m ON m.id = n.id",
+      "cte_named_like_a_table": "WITH orders AS (SELECT * FROM main.orders ORDER BY total LIMIT 5) SELECT * FROM orders o JOIN orders p ON p.id = o.id",
       "values": "VALUES (1), (2), (3)",
       "delete": "DELETE FROM orders WHERE user_id = 1",
       "update_scan": "UPDATE orders SET status = 'y' WHERE total = 1",

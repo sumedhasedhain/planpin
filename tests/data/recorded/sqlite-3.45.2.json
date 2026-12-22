@@ -610,6 +610,114 @@
     "SEARCH line items USING INDEX idx line order (order_id=?)"
    ]
   ],
+  "aliased_cte": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE recent"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN r"
+   ],
+   [
+    41,
+    0,
+    0,
+    "BLOOM FILTER ON s (id=?)"
+   ],
+   [
+    55,
+    0,
+    0,
+    "SEARCH s USING AUTOMATIC COVERING INDEX (id=?)"
+   ]
+  ],
+  "aliased_view": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE newest"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN n"
+   ],
+   [
+    39,
+    0,
+    0,
+    "SCAN m"
+   ]
+  ],
+  "cte_named_like_a_table": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE orders"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN main.orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN o"
+   ],
+   [
+    41,
+    0,
+    0,
+    "BLOOM FILTER ON p (id=?)"
+   ],
+   [
+    55,
+    0,
+    0,
+    "SEARCH p USING AUTOMATIC COVERING INDEX (id=?)"
+   ]
+  ],
   "values": [
    [
     1,

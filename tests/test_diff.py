@@ -143,6 +143,61 @@ def test_or_that_collapses_into_one_scan_names_both_indexes() -> None:
     ]
 
 
+TWO = "SELECT * FROM orders WHERE user_id = 1 AND status = 'x'"
+BOTH = "CREATE INDEX i_user ON orders(user_id); CREATE INDEX i_status ON orders(status);"
+
+
+def test_dropped_index_with_another_to_fall_back_on() -> None:
+    used = "i_user" if "i_user" in str(change(TWO, BOTH, "")) else "i_status"
+    other = "i_status" if used == "i_user" else "i_user"
+    column = "status" if other == "i_status" else "user_id"
+    (finding,) = change(TWO, BOTH, f"CREATE INDEX {other} ON orders({column});")
+    assert finding.severity == REGRESSION
+    assert finding.title == f"orders: index {other} is used instead of index {used}"
+    assert f"Index {used} does not exist in the current schema" in finding.details[-1]
+
+
+def test_dropped_index_with_a_narrower_one_left() -> None:
+    (finding,) = change(
+        TWO,
+        "CREATE INDEX wide ON orders(user_id, status); CREATE INDEX i ON orders(user_id);",
+        "CREATE INDEX i ON orders(user_id);",
+    )
+    assert finding.severity == REGRESSION
+    assert "Index wide does not exist" in finding.details[-1]
+
+
+def test_planner_prefers_an_added_index() -> None:
+    before = "CREATE INDEX i_status ON orders(status);"
+    after = before + "CREATE UNIQUE INDEX i_user ON orders(user_id);"
+    (finding,) = change(TWO, before, after)
+    assert finding.severity == WARNING
+    assert "Index i_status still exists" in finding.details[-1]
+
+
+def test_index_redefined_on_another_column() -> None:
+    (finding,) = change(
+        TWO, "CREATE INDEX i ON orders(user_id);", "CREATE INDEX i ON orders(status);"
+    )
+    assert finding.severity == REGRESSION
+    assert finding.title == "orders: index i is searched by other columns than before"
+
+
+def test_other_operator_on_the_same_column_only_warns() -> None:
+    index = "CREATE INDEX i ON orders(user_id);"
+    sql = "SELECT * FROM orders WHERE user_id > 1"
+    assert titles(change(sql, index, index, sql.replace(">", "="))) == [
+        (WARNING, "orders: index i is searched differently")
+    ]
+
+
+def test_temporary_index_instead_of_a_scan_only_warns() -> None:
+    scan, auto = Node(p.FULL_SCAN, "a"), Node(p.AUTO_INDEX, "a", terms=("x=?",))
+    (finding,) = compare((scan,), (auto,), "sqlite")
+    assert finding.severity == WARNING
+    assert "to build a temporary index (x=?), each time the query runs" in finding.details[1]
+
+
 def test_same_table_twice_is_not_hidden() -> None:
     findings = change(
         "SELECT * FROM orders a WHERE a.total = 1 AND a.day IN "

@@ -90,11 +90,11 @@ missing snapshot or a query the database rejects, and 2 for a setup problem.
 
 | Fails (regression) | Reported, but passes |
 | --- | --- |
-| An index search became a scan of the table or of a whole index | A different index does the same job |
+| An index search became a scan of the table, a scan of a whole index, or a temporary index built on every run | Another index serves the same columns, or the planner prefers another index while the old one still exists |
 | A new full scan of a table | An index no longer covers the query |
 | A new sort, or a sort that an index used to shorten | An index scan of everything became a table scan of everything |
-| An index narrows the search by fewer columns than before | Join method, join order and other plan steps changed |
-| SQLite now builds a temporary index on every run | The plan got better |
+| A dropped index leaves only one on other columns, or on fewer columns | Join method, join order and other plan steps changed |
+| An index narrows the search by fewer columns than before | The plan got better |
 
 These are judgements about the shape of a plan, not measurements. A full scan of a ten-row table is
 fine; accept it with `update`.

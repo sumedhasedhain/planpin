@@ -6,7 +6,7 @@ import re
 import secrets
 import ssl
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -196,10 +196,16 @@ class Session:
 
     def __init__(self, connection: Any) -> None:
         self._connection = connection
-        self.version = str(connection.run("SHOW server_version")[0][0]).split(" ")[0]
+        self.version = str(self._fetch("SHOW server_version")[0][0]).split(" ")[0]
+
+    def _fetch(self, sql: str) -> Any:
+        try:
+            return self._connection.run(sql)
+        except Exception as error:
+            raise PlanpinError(f"Could not read the PostgreSQL catalog: {message(error)}") from None
 
     def catalog(self) -> Catalog:
-        return read_catalog(self._connection.run)
+        return read_catalog(self._fetch)
 
     def explain(self, sql: str, params: Mapping[str, Any]) -> Explained:
         statement = single_statement(sql, "postgres")
@@ -295,38 +301,39 @@ def session(
     if not url:
         raise PlanpinError(f"Set the environment variable {url_env} to a PostgreSQL URL.")
     connection = _connect(url, url_env)
+
+    def run(sql: str, where: str = "PostgreSQL setup", **params: str) -> None:
+        try:
+            connection.run(sql, **params)
+        except Exception as error:
+            raise PlanpinError(
+                f"{where}: PostgreSQL rejected {sql[:60]!r}: {message(error)}"
+            ) from None
+
     try:
-        connection.run("BEGIN")
-        connection.run("SET LOCAL statement_timeout = '60s'")
-        connection.run("SET LOCAL lock_timeout = '5s'")
+        run("BEGIN")
+        run("SET LOCAL statement_timeout = '60s'")
+        run("SET LOCAL lock_timeout = '5s'")
         scratch = f"planpin_{secrets.token_hex(6)}"
         if prepared:
-            connection.run(f"CREATE SCHEMA {scratch}")
-            connection.run(f"SET LOCAL search_path = {scratch}, public")
+            run(f"CREATE SCHEMA {scratch}")
+            run(f"SET LOCAL search_path = {scratch}, public")
         for path, statement in prepared:
-            try:
-                connection.run(statement)
-            except Exception as error:
-                raise PlanpinError(
-                    f"{path}: PostgreSQL rejected {statement[:60]!r}: {message(error)}"
-                ) from None
+            run(statement, str(path))
         if prepared:  # pg_dump output clears search_path
-            connection.run(f"SET LOCAL search_path = {scratch}, public")
+            run(f"SET LOCAL search_path = {scratch}, public")
         if analyze:
-            connection.run("ANALYZE")
+            run("ANALYZE")
         for name, value in settings.items():
-            try:
-                connection.run("SELECT set_config(:name, :value, true)", name=name, value=value)
-            except Exception as error:
-                raise PlanpinError(
-                    f"PostgreSQL rejected setting {name}: {message(error)}"
-                ) from None
-        connection.run("SET TRANSACTION READ ONLY")
+            sql = "SELECT set_config(:name, :value, true)"
+            run(sql, f"setting {name}", name=name, value=value)
+        run("SET TRANSACTION READ ONLY")
         yield Session(connection)
     finally:
-        try:
+        # Closing the connection rolls back as well, so a failure here must not hide the cause.
+        with suppress(Exception):
             connection.run("ROLLBACK")
-        finally:
+        with suppress(Exception):
             connection.close()
 
 

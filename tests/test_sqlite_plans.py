@@ -22,6 +22,8 @@ REAL_DIFFERENCES = {
     "materialized": "3.45 runs the first subquery as a co-routine",
     "auto_index": "3.45 adds a Bloom filter",
     "count_distinct": "3.28 and 3.35 do not print the B-tree of count(DISTINCT)",
+    "aliased_cte": "3.35 joins with an automatic index, 3.45 adds a Bloom filter",
+    "cte_named_like_a_table": "as aliased_cte",
     "union": "3.54 merges two sorted inputs instead of using a temporary B-tree",
 }
 
@@ -36,6 +38,14 @@ def test_versions_agree(name: str, catalog: Catalog) -> None:
     plans = {version: recorded(version, name, catalog) for version in VERSIONS}
     differing = [v for v in VERSIONS if without_aliases(plans[v]) != without_aliases(plans[OLDEST])]
     assert bool(differing) == (name in REAL_DIFFERENCES), differing
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize("name", ["aliased_cte", "aliased_view", "cte_named_like_a_table"])
+def test_alias_of_a_subquery_is_not_a_table(version: str, name: str, catalog: Catalog) -> None:
+    lines = render(recorded(version, name, catalog))
+    assert [line for line in lines if "scan" in line] == ["  full-scan orders"]
+    assert sum(line.startswith("READ SUBQUERY") for line in lines) == 2
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -72,6 +82,16 @@ def test_running_sqlite_is_recognised(corpus_db: sqlite3.Connection) -> None:
             [
                 "search orders as a via PRIMARY KEY (rowid=?)",
                 "search orders as b via idx_orders_user (user_id=?)",
+            ],
+        ),
+        (
+            "aliased_view",
+            [
+                "MATERIALIZE",
+                "  full-scan orders",
+                "  sort [ORDER BY]",
+                "READ SUBQUERY",
+                "READ SUBQUERY",
             ],
         ),
         (

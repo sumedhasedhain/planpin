@@ -598,6 +598,102 @@
     "SEARCH TABLE line items USING INDEX idx line order (order_id=?)"
    ]
   ],
+  "aliased_cte": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 1"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS r"
+   ],
+   [
+    39,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS s"
+   ]
+  ],
+  "aliased_view": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 1"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS n"
+   ],
+   [
+    39,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS m"
+   ]
+  ],
+  "cte_named_like_a_table": [
+   [
+    3,
+    0,
+    0,
+    "MATERIALIZE 1"
+   ],
+   [
+    8,
+    3,
+    0,
+    "SCAN TABLE orders"
+   ],
+   [
+    26,
+    3,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    37,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS o"
+   ],
+   [
+    39,
+    0,
+    0,
+    "SCAN SUBQUERY 1 AS p"
+   ]
+  ],
   "values": [
    [
     1,
