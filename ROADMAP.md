@@ -2,7 +2,7 @@
 
 Not implemented, in rough order of value:
 
-1. Prove the PostgreSQL path on a regular server, then drop the experimental label.
+1. Try the PostgreSQL path on a large, real database, then drop the experimental label.
 2. Try and document Django connections.
 3. JSON output of `check` for other tools.
 4. Per-query exceptions, such as "a scan of this small table is fine".

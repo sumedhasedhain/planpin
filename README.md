@@ -27,7 +27,7 @@ It is for back-end teams that keep SQL in files or send it through an ORM.
 | Database | Status |
 | --- | --- |
 | SQLite 3.24 or newer | Tested on real databases with SQLite 3.50.4, and against plans recorded from 3.28, 3.35, 3.39, 3.45 and 3.54 |
-| PostgreSQL | **Experimental.** Everything here, the recorded plans of versions 16, 17 and 19 as well as the live connection, comes from [PGlite](https://pglite.dev), which is PostgreSQL compiled to WebAssembly. The author has **not run it against a regular PostgreSQL server**; the CI workflow has a job that does |
+| PostgreSQL | **Experimental.** CI runs the live tests against a PostgreSQL 17 server with small, freshly made tables. The recorded plans of versions 16, 17 and 19 come from [PGlite](https://pglite.dev), which is PostgreSQL compiled to WebAssembly. Not yet tried on a production-sized database |
 
 ## Quick start
 

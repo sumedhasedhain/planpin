@@ -5,17 +5,15 @@ An assessment of version 0.1.
 **Ready to use:** checking SQLite query plans in CI, from `.sql` files or pytest. planpin runs in
 development and CI only, never in production, so the worst realistic outcome is a wrong verdict.
 
-**Not ready:** PostgreSQL. The connection code has been run only against PGlite, a single-user
-WebAssembly build of PostgreSQL, over an unencrypted local connection. TLS, password methods,
-psql-flavoured dumps, large schemas and concurrent use are untried. CI has a job with a real
-PostgreSQL 17 server; look at its result on GitHub, because it could not be run on the machine
-where planpin was written.
+**Not ready:** PostgreSQL. The live tests pass in CI against a PostgreSQL 17 server and locally
+against PGlite, a WebAssembly build of PostgreSQL, in both cases with small tables and an unencrypted
+connection. TLS, password methods, psql-flavoured dumps, large schemas and concurrent use are untried.
 
 | Area | State |
 | --- | --- |
 | Tests | Unit and integration tests on real in-memory databases, recorded plans of 5 SQLite and 3 PostgreSQL versions |
-| Python | Run on 3.13 on Windows. The suite also passed on 3.12 with SQLite 3.53.1. 3.11 and Linux are only covered by CI |
-| ORMs | SQLAlchemy on SQLite tested; Django not tried. pg8000, psycopg 3 and psycopg2 tried on PGlite |
+| Python | Run on 3.13 on Windows. The suite also passed on 3.12 with SQLite 3.53.1. CI covers 3.11 to 3.13 on Linux and 3.13 on Windows |
+| ORMs | SQLAlchemy on SQLite tested; Django not tried. pg8000, psycopg 3 and psycopg2 tried on PGlite and in CI |
 | Scale | No large project tried. All queries run on one connection, one after another |
 | Input limits | Query files 1 MB, scripts 50 MB, snapshots 1 MB, plan depth 200 |
 | Secrets | The database URL is read from the environment and never printed, tested with malformed URLs |
