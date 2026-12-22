@@ -48,7 +48,7 @@ def _check(config: project.Config, names: Sequence[str], strict: bool) -> int:
         print(printable(f"note: {path.name} belongs to no query; 'planpin update' removes it."))
     counts = Counter(result.status for result in results)
     print(
-        f"\n{len(results)} queries: {counts[snapshot.OK]} ok, {counts[snapshot.CHANGED]} changed "
+        f"\nchecked {len(results)}: {counts[snapshot.OK]} ok, {counts[snapshot.CHANGED]} changed "
         f"without regression, {counts[snapshot.FAILED]} failed, {counts[snapshot.NEW]} without "
         f"snapshot, {counts[snapshot.ERROR]} not plannable"
     )
@@ -62,7 +62,7 @@ def _update(config: project.Config, names: Sequence[str]) -> int:
     results, removed = project.update(config, names)
     for result in results:
         if result.status != snapshot.OK:
-            print("\n".join(snapshot.report(result)))
+            print("\n".join(snapshot.report(result, "RECORDED")))
     for path in removed:
         print(printable(f"removed {path.name}: it belonged to no query"))
     changed = sum(result.status != snapshot.OK for result in results)

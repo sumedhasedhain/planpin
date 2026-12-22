@@ -54,7 +54,9 @@ def test_whole_workflow(project_dir: Path, capsys: Capsys) -> None:
     assert "1 ok" in out
 
     assert run(project_dir, "update") == 0
-    assert "regression:" in capsys.readouterr().out  # says what is being accepted
+    out = capsys.readouterr().out
+    assert "RECORDED by_customer" in out
+    assert "regression:" in out  # says what is being accepted
     assert run(project_dir, "check") == 0
 
 
@@ -230,4 +232,4 @@ def test_example_project_is_up_to_date() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "3 queries: 3 ok" in result.stdout
+    assert "checked 3: 3 ok" in result.stdout

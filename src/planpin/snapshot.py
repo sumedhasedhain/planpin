@@ -159,14 +159,17 @@ def printable(text: str) -> str:
     return "".join(char if char.isprintable() else "?" for char in text)
 
 
-def report(result: Result) -> list[str]:
-    heading = {
-        OK: "ok     ",
-        CHANGED: "CHANGED",
-        FAILED: "FAILED ",
-        NEW: "NEW    ",
-        ERROR: "ERROR  ",
-    }[result.status]
+def report(result: Result, heading: str = "") -> list[str]:
+    heading = (
+        heading
+        or {
+            OK: "ok     ",
+            CHANGED: "CHANGED",
+            FAILED: "FAILED ",
+            NEW: "NEW    ",
+            ERROR: "ERROR  ",
+        }[result.status]
+    )
     lines = [f"{heading} {result.name}" + (f"  ({result.where})" if result.where else "")]
     for finding in result.findings:
         lines.append(f"  {finding.severity}: {finding.title}")

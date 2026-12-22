@@ -1,0 +1,42 @@
+Run against PGlite (PostgreSQL compiled to WebAssembly, tools/record/serve.mjs),
+NOT against a regular PostgreSQL server.
+
+$ cat planpin.toml
+engine = "postgres"
+schema = ["schema.sql"]
+analyze = true
+
+[postgres]
+url_env = "PLANPIN_TEST_DATABASE_URL"
+
+$ cat schema.sql
+CREATE TABLE orders (id integer PRIMARY KEY, customer_id integer, placed_on date);
+INSERT INTO orders SELECT i, i % 500, date '2026-01-01' + i % 365
+  FROM generate_series(1, 20000) i;
+CREATE INDEX idx_orders_customer ON orders (customer_id, placed_on);
+
+$ python -m planpin show
+orders_of_customer  (queries/orders.sql:1)
+  Limit
+    search orders via idx_orders_customer (customer_id = ?)
+[exit code 0]
+
+$ python -m planpin update
+RECORDED orders_of_customer  (queries/orders.sql:1)
+1 of 1 snapshots recorded, the rest already matched.
+[exit code 0]
+
+$ echo 'DROP INDEX idx_orders_customer;' >> schema.sql
+
+$ python -m planpin check
+FAILED  orders_of_customer  (queries/orders.sql:1)
+  regression: orders: index idx_orders_customer is no longer used; the whole table is read instead
+      Before: looks up rows of orders through index idx_orders_customer (customer_id = ?).
+      Now:    reads every row of orders (full table scan).
+      Index idx_orders_customer does not exist in the current schema. If a migration dropped or renamed it by accident, put it back.
+  regression: new sort by placed_on
+      Rows are now collected and sorted at run time; before, no such step was needed.
+
+checked 1: 0 ok, 0 changed without regression, 1 failed, 0 without snapshot, 0 not plannable
+If a change is intended, run 'planpin update' and commit the snapshots.
+[exit code 1]

@@ -1,0 +1,54 @@
+$ python -m planpin show
+orders_of_customer  (queries/orders.sql:1)
+  search orders via idx_orders_customer (customer_id=?)
+open_orders_by_city  (queries/orders.sql:8)
+  search orders as o via idx_orders_status (status=?)
+  search customers as c via PRIMARY KEY (rowid=?)
+customer_by_email  (queries/orders.sql:15)
+  search customers via sqlite_autoindex_customers_1 (email=?) [index only]
+[exit code 0]
+
+$ python -m planpin check
+ok      orders_of_customer  (queries/orders.sql:1)
+ok      open_orders_by_city  (queries/orders.sql:8)
+ok      customer_by_email  (queries/orders.sql:15)
+
+checked 3: 3 ok, 0 changed without regression, 0 failed, 0 without snapshot, 0 not plannable
+[exit code 0]
+
+$ cat migrations/002_cleanup.sql
+DROP INDEX idx_orders_customer;
+
+$ python -m planpin check
+FAILED  orders_of_customer  (queries/orders.sql:1)
+  regression: orders: index idx_orders_customer is no longer used; the whole table is read instead
+      Before: looks up rows of orders through index idx_orders_customer (customer_id=?).
+      Now:    reads every row of orders (full table scan).
+      Index idx_orders_customer does not exist in the current schema. If a migration dropped or renamed it by accident, put it back.
+  regression: new temporary B-tree for ORDER BY
+      Rows are now collected and sorted at run time; before, no such step was needed.
+ok      open_orders_by_city  (queries/orders.sql:8)
+ok      customer_by_email  (queries/orders.sql:15)
+
+checked 3: 2 ok, 0 changed without regression, 1 failed, 0 without snapshot, 0 not plannable
+If a change is intended, run 'planpin update' and commit the snapshots.
+[exit code 1]
+
+$ python -m planpin update
+RECORDED orders_of_customer  (queries/orders.sql:1)
+  regression: orders: index idx_orders_customer is no longer used; the whole table is read instead
+      Before: looks up rows of orders through index idx_orders_customer (customer_id=?).
+      Now:    reads every row of orders (full table scan).
+      Index idx_orders_customer does not exist in the current schema. If a migration dropped or renamed it by accident, put it back.
+  regression: new temporary B-tree for ORDER BY
+      Rows are now collected and sorted at run time; before, no such step was needed.
+1 of 3 snapshots recorded, the rest already matched.
+[exit code 0]
+
+$ python -m planpin check
+ok      orders_of_customer  (queries/orders.sql:1)
+ok      open_orders_by_city  (queries/orders.sql:8)
+ok      customer_by_email  (queries/orders.sql:15)
+
+checked 3: 3 ok, 0 changed without regression, 0 failed, 0 without snapshot, 0 not plannable
+[exit code 0]
