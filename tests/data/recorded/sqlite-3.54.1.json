@@ -1,0 +1,646 @@
+{
+ "source": "npm sql.js 1.17.0",
+ "version": "3.54.1",
+ "plans": {
+  "full_scan": [
+   [
+    2,
+    0,
+    216,
+    "SCAN orders"
+   ]
+  ],
+  "index_search": [
+   [
+    3,
+    0,
+    62,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "two_term_search": [
+   [
+    3,
+    0,
+    61,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=? AND status=?)"
+   ]
+  ],
+  "range_search": [
+   [
+    3,
+    0,
+    165,
+    "SEARCH orders USING INDEX idx_orders_created (created>? AND created<?)"
+   ]
+  ],
+  "covering_search": [
+   [
+    2,
+    0,
+    55,
+    "SEARCH orders USING COVERING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "index_ordered_scan": [
+   [
+    4,
+    0,
+    225,
+    "SCAN orders USING INDEX idx_orders_created"
+   ]
+  ],
+  "covering_scan": [
+   [
+    2,
+    0,
+    213,
+    "SCAN orders USING COVERING INDEX idx_orders_user"
+   ]
+  ],
+  "unique_lookup": [
+   [
+    3,
+    0,
+    39,
+    "SEARCH users USING INDEX sqlite_autoindex_users_1 (email=?)"
+   ]
+  ],
+  "rowid_lookup": [
+   [
+    2,
+    0,
+    33,
+    "SEARCH users USING INTEGER PRIMARY KEY (rowid=?)"
+   ]
+  ],
+  "rowid_range": [
+   [
+    2,
+    0,
+    156,
+    "SEARCH users USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"
+   ]
+  ],
+  "without_rowid": [
+   [
+    2,
+    0,
+    39,
+    "SEARCH tags USING PRIMARY KEY (order_id=? AND tag=?)"
+   ]
+  ],
+  "alias_join": [
+   [
+    5,
+    0,
+    62,
+    "SEARCH u USING INDEX idx_users_city (city=?)"
+   ],
+   [
+    10,
+    0,
+    62,
+    "SEARCH o USING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "self_join": [
+   [
+    4,
+    0,
+    45,
+    "SEARCH a USING INTEGER PRIMARY KEY (rowid=?)"
+   ],
+   [
+    7,
+    0,
+    62,
+    "SEARCH b USING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "left_join": [
+   [
+    4,
+    0,
+    213,
+    "SCAN u USING COVERING INDEX idx_users_city"
+   ],
+   [
+    6,
+    0,
+    62,
+    "SEARCH o USING INDEX idx_orders_user (user_id=?) LEFT-JOIN"
+   ]
+  ],
+  "or_union": [
+   [
+    4,
+    0,
+    0,
+    "MULTI-INDEX OR"
+   ],
+   [
+    5,
+    4,
+    0,
+    "INDEX 1"
+   ],
+   [
+    11,
+    5,
+    62,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ],
+   [
+    16,
+    4,
+    0,
+    "INDEX 2"
+   ],
+   [
+    22,
+    16,
+    62,
+    "SEARCH orders USING INDEX idx_orders_created (created=?)"
+   ]
+  ],
+  "in_subquery": [
+   [
+    3,
+    0,
+    108,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ],
+   [
+    7,
+    0,
+    0,
+    "LIST SUBQUERY 1"
+   ],
+   [
+    9,
+    7,
+    55,
+    "SEARCH users USING COVERING INDEX idx_users_city (city=?)"
+   ]
+  ],
+  "in_list": [
+   [
+    3,
+    0,
+    78,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "scalar_subquery": [
+   [
+    2,
+    0,
+    213,
+    "SCAN u USING COVERING INDEX idx_users_city"
+   ],
+   [
+    6,
+    0,
+    0,
+    "CORRELATED SCALAR SUBQUERY 1"
+   ],
+   [
+    11,
+    6,
+    55,
+    "SEARCH o USING COVERING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "constant_subquery": [
+   [
+    2,
+    0,
+    216,
+    "SCAN users"
+   ],
+   [
+    8,
+    0,
+    0,
+    "SCALAR SUBQUERY 1"
+   ],
+   [
+    13,
+    8,
+    216,
+    "SEARCH users"
+   ]
+  ],
+  "coroutine": [
+   [
+    2,
+    0,
+    0,
+    "CO-ROUTINE q"
+   ],
+   [
+    9,
+    2,
+    225,
+    "SCAN orders USING INDEX idx_orders_user"
+   ],
+   [
+    43,
+    0,
+    82,
+    "SCAN q"
+   ],
+   [
+    46,
+    0,
+    0,
+    "USE TEMP B-TREE FOR GROUP BY"
+   ]
+  ],
+  "unnamed_subquery": [
+   [
+    2,
+    0,
+    0,
+    "CO-ROUTINE (subquery-1)"
+   ],
+   [
+    9,
+    2,
+    213,
+    "SCAN users USING COVERING INDEX idx_users_city"
+   ],
+   [
+    39,
+    0,
+    39,
+    "SCAN (subquery-1)"
+   ],
+   [
+    47,
+    0,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ]
+  ],
+  "materialized": [
+   [
+    2,
+    0,
+    0,
+    "CO-ROUTINE x"
+   ],
+   [
+    6,
+    2,
+    216,
+    "SCAN orders"
+   ],
+   [
+    22,
+    2,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    34,
+    0,
+    0,
+    "MATERIALIZE y"
+   ],
+   [
+    39,
+    34,
+    216,
+    "SCAN users"
+   ],
+   [
+    55,
+    34,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ],
+   [
+    62,
+    0,
+    32,
+    "SCAN x"
+   ],
+   [
+    67,
+    0,
+    32,
+    "SCAN y"
+   ]
+  ],
+  "sort": [
+   [
+    4,
+    0,
+    62,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ],
+   [
+    18,
+    0,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ]
+  ],
+  "partial_sort": [
+   [
+    4,
+    0,
+    225,
+    "SCAN orders USING INDEX idx_orders_created"
+   ],
+   [
+    23,
+    0,
+    0,
+    "USE TEMP B-TREE FOR LAST TERM OF ORDER BY"
+   ]
+  ],
+  "partial_sort_two": [
+   [
+    4,
+    0,
+    225,
+    "SCAN orders USING INDEX idx_orders_created"
+   ],
+   [
+    23,
+    0,
+    0,
+    "USE TEMP B-TREE FOR LAST 2 TERMS OF ORDER BY"
+   ]
+  ],
+  "group_by": [
+   [
+    6,
+    0,
+    216,
+    "SCAN orders"
+   ],
+   [
+    8,
+    0,
+    0,
+    "USE TEMP B-TREE FOR GROUP BY"
+   ]
+  ],
+  "distinct": [
+   [
+    3,
+    0,
+    216,
+    "SCAN orders"
+   ],
+   [
+    12,
+    0,
+    0,
+    "USE TEMP B-TREE FOR DISTINCT"
+   ]
+  ],
+  "count_distinct": [
+   [
+    3,
+    0,
+    0,
+    "USE TEMP B-TREE FOR count(DISTINCT)"
+   ],
+   [
+    5,
+    0,
+    216,
+    "SCAN orders"
+   ]
+  ],
+  "union": [
+   [
+    2,
+    0,
+    0,
+    "MERGE (UNION)"
+   ],
+   [
+    4,
+    2,
+    0,
+    "LEFT"
+   ],
+   [
+    7,
+    4,
+    216,
+    "SCAN users"
+   ],
+   [
+    14,
+    2,
+    0,
+    "RIGHT"
+   ],
+   [
+    17,
+    14,
+    213,
+    "SCAN orders USING COVERING INDEX idx_orders_user"
+   ]
+  ],
+  "union_all": [
+   [
+    1,
+    0,
+    0,
+    "COMPOUND QUERY"
+   ],
+   [
+    2,
+    1,
+    0,
+    "LEFT-MOST SUBQUERY"
+   ],
+   [
+    4,
+    2,
+    213,
+    "SCAN users USING COVERING INDEX idx_users_city"
+   ],
+   [
+    9,
+    1,
+    0,
+    "UNION ALL"
+   ],
+   [
+    11,
+    9,
+    213,
+    "SCAN orders USING COVERING INDEX idx_orders_user"
+   ]
+  ],
+  "except_merge": [
+   [
+    2,
+    0,
+    0,
+    "MERGE (EXCEPT)"
+   ],
+   [
+    4,
+    2,
+    0,
+    "LEFT"
+   ],
+   [
+    7,
+    4,
+    213,
+    "SCAN users USING COVERING INDEX idx_users_city"
+   ],
+   [
+    14,
+    2,
+    0,
+    "RIGHT"
+   ],
+   [
+    17,
+    14,
+    213,
+    "SCAN orders USING COVERING INDEX idx_orders_user"
+   ],
+   [
+    23,
+    14,
+    0,
+    "USE TEMP B-TREE FOR ORDER BY"
+   ]
+  ],
+  "auto_index": [
+   [
+    3,
+    0,
+    216,
+    "SCAN u"
+   ],
+   [
+    7,
+    0,
+    0,
+    "BLOOM FILTER ON o (total=?)"
+   ],
+   [
+    20,
+    0,
+    53,
+    "SEARCH o USING AUTOMATIC COVERING INDEX (total=?)"
+   ]
+  ],
+  "recursive_cte": [
+   [
+    2,
+    0,
+    0,
+    "CO-ROUTINE n"
+   ],
+   [
+    5,
+    2,
+    0,
+    "SETUP"
+   ],
+   [
+    6,
+    5,
+    0,
+    "SCAN CONSTANT ROW"
+   ],
+   [
+    17,
+    2,
+    0,
+    "RECURSIVE STEP"
+   ],
+   [
+    18,
+    17,
+    216,
+    "SCAN n"
+   ],
+   [
+    28,
+    0,
+    216,
+    "SCAN n"
+   ]
+  ],
+  "min_with_index": [
+   [
+    3,
+    0,
+    213,
+    "SEARCH orders USING COVERING INDEX idx_orders_created"
+   ]
+  ],
+  "max_without_index": [
+   [
+    3,
+    0,
+    216,
+    "SEARCH orders"
+   ]
+  ],
+  "count_star": [
+   [
+    4,
+    0,
+    0,
+    "SCAN users USING COVERING INDEX idx_users_city"
+   ]
+  ],
+  "quoted_names": [
+   [
+    3,
+    0,
+    61,
+    "SEARCH line items USING INDEX idx line order (order_id=?)"
+   ]
+  ],
+  "values": [
+   [
+    9,
+    0,
+    216,
+    "SCAN 3-ROW VALUES CLAUSE"
+   ]
+  ],
+  "delete": [
+   [
+    4,
+    0,
+    55,
+    "SEARCH orders USING INDEX idx_orders_user (user_id=?)"
+   ]
+  ],
+  "update_scan": [
+   [
+    4,
+    0,
+    216,
+    "SCAN orders"
+   ]
+  ],
+  "insert_select": [
+   [
+    3,
+    0,
+    213,
+    "SCAN orders USING COVERING INDEX idx_orders_user"
+   ]
+  ]
+ }
+}

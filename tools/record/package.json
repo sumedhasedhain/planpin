@@ -1,0 +1,21 @@
+{
+  "name": "planpin-recorders",
+  "private": true,
+  "description": "Regenerates the recorded plans in tests/data/recorded. Not needed to use or test planpin.",
+  "type": "module",
+  "scripts": {
+    "record": "node record.mjs",
+    "serve": "node serve.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "0.3.4",
+    "pglite-16": "npm:@electric-sql/pglite@0.2.17",
+    "pglite-17": "npm:@electric-sql/pglite@0.3.15",
+    "sqljs-1.0.0": "npm:sql.js@1.0.0",
+    "sqljs-1.5.0": "npm:sql.js@1.5.0",
+    "sqljs-1.8.0": "npm:sql.js@1.8.0",
+    "sqljs-1.10.3": "npm:sql.js@1.10.3",
+    "sqljs-1.17.0": "npm:sql.js@1.17.0"
+  }
+}

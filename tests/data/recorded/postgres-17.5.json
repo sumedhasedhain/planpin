@@ -1,0 +1,732 @@
+{
+ "source": "npm @electric-sql/pglite 0.3.15",
+ "version": "17.5",
+ "plans": {
+  "full_scan": [
+   {
+    "Plan": {
+     "Node Type": "Seq Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 10000000000,
+     "Total Cost": 10000000398,
+     "Plan Rows": 19873,
+     "Plan Width": 21,
+     "Filter": "(total > '5'::numeric)"
+    }
+   }
+  ],
+  "index_search": [
+   {
+    "Plan": {
+     "Node Type": "Index Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Scan Direction": "Forward",
+     "Index Name": "users_pkey",
+     "Relation Name": "users",
+     "Alias": "users",
+     "Startup Cost": 0.28,
+     "Total Cost": 8.3,
+     "Plan Rows": 1,
+     "Plan Width": 35,
+     "Index Cond": "(id = 7)"
+    }
+   }
+  ],
+  "index_only": [
+   {
+    "Plan": {
+     "Node Type": "Index Only Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Scan Direction": "Forward",
+     "Index Name": "idx_orders_user",
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 0.29,
+     "Total Cost": 8.31,
+     "Plan Rows": 1,
+     "Plan Width": 9,
+     "Index Cond": "((user_id = 42) AND (status = 'open'::text))"
+    }
+   }
+  ],
+  "bitmap": [
+   {
+    "Plan": {
+     "Node Type": "Bitmap Heap Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "users",
+     "Alias": "users",
+     "Startup Cost": 5.06,
+     "Total Cost": 48.31,
+     "Plan Rows": 100,
+     "Plan Width": 35,
+     "Recheck Cond": "(city = 'city7'::text)",
+     "Plans": [
+      {
+       "Node Type": "Bitmap Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Index Name": "idx_users_city",
+       "Startup Cost": 0,
+       "Total Cost": 5.03,
+       "Plan Rows": 100,
+       "Plan Width": 0,
+       "Index Cond": "(city = 'city7'::text)"
+      }
+     ]
+    }
+   }
+  ],
+  "bitmap_or": [
+   {
+    "Plan": {
+     "Node Type": "Bitmap Heap Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "users",
+     "Alias": "users",
+     "Startup Cost": 9.37,
+     "Total Cost": 52.89,
+     "Plan Rows": 101,
+     "Plan Width": 35,
+     "Recheck Cond": "((city = 'city7'::text) OR (id = 9))",
+     "Plans": [
+      {
+       "Node Type": "BitmapOr",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 9.37,
+       "Total Cost": 9.37,
+       "Plan Rows": 101,
+       "Plan Width": 0,
+       "Plans": [
+        {
+         "Node Type": "Bitmap Index Scan",
+         "Parent Relationship": "Member",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Index Name": "idx_users_city",
+         "Startup Cost": 0,
+         "Total Cost": 5.03,
+         "Plan Rows": 100,
+         "Plan Width": 0,
+         "Index Cond": "(city = 'city7'::text)"
+        },
+        {
+         "Node Type": "Bitmap Index Scan",
+         "Parent Relationship": "Member",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Index Name": "users_pkey",
+         "Startup Cost": 0,
+         "Total Cost": 4.29,
+         "Plan Rows": 1,
+         "Plan Width": 0,
+         "Index Cond": "(id = 9)"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "range": [
+   {
+    "Plan": {
+     "Node Type": "Bitmap Heap Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 5.99,
+     "Total Cost": 163.54,
+     "Plan Rows": 166,
+     "Plan Width": 21,
+     "Recheck Cond": "((created >= '2026-02-01'::date) AND (created <= '2026-02-02'::date))",
+     "Plans": [
+      {
+       "Node Type": "Bitmap Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Index Name": "idx_orders_created",
+       "Startup Cost": 0,
+       "Total Cost": 5.95,
+       "Plan Rows": 166,
+       "Plan Width": 0,
+       "Index Cond": "((created >= '2026-02-01'::date) AND (created <= '2026-02-02'::date))"
+      }
+     ]
+    }
+   }
+  ],
+  "sort": [
+   {
+    "Plan": {
+     "Node Type": "Sort",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Startup Cost": 10000001776.77,
+     "Total Cost": 10000001826.77,
+     "Plan Rows": 20000,
+     "Plan Width": 21,
+     "Sort Key": [
+      "total",
+      "id"
+     ],
+     "Plans": [
+      {
+       "Node Type": "Seq Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Relation Name": "orders",
+       "Alias": "orders",
+       "Startup Cost": 10000000000,
+       "Total Cost": 10000000348,
+       "Plan Rows": 20000,
+       "Plan Width": 21
+      }
+     ]
+    }
+   }
+  ],
+  "index_order": [
+   {
+    "Plan": {
+     "Node Type": "Limit",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Startup Cost": 0.29,
+     "Total Cost": 0.63,
+     "Plan Rows": 10,
+     "Plan Width": 21,
+     "Plans": [
+      {
+       "Node Type": "Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Scan Direction": "Forward",
+       "Index Name": "orders_pkey",
+       "Relation Name": "orders",
+       "Alias": "orders",
+       "Startup Cost": 0.29,
+       "Total Cost": 679.29,
+       "Plan Rows": 20000,
+       "Plan Width": 21
+      }
+     ]
+    }
+   }
+  ],
+  "incremental_sort": [
+   {
+    "Plan": {
+     "Node Type": "Limit",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Startup Cost": 0.53,
+     "Total Cost": 1.32,
+     "Plan Rows": 10,
+     "Plan Width": 21,
+     "Plans": [
+      {
+       "Node Type": "Incremental Sort",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 0.53,
+       "Total Cost": 1578.8,
+       "Plan Rows": 20000,
+       "Plan Width": 21,
+       "Sort Key": [
+        "user_id",
+        "total"
+       ],
+       "Presorted Key": [
+        "user_id"
+       ],
+       "Plans": [
+        {
+         "Node Type": "Index Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Scan Direction": "Forward",
+         "Index Name": "idx_orders_user",
+         "Relation Name": "orders",
+         "Alias": "orders",
+         "Startup Cost": 0.29,
+         "Total Cost": 1028.8,
+         "Plan Rows": 20000,
+         "Plan Width": 21
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "join_nested": [
+   {
+    "Plan": {
+     "Node Type": "Nested Loop",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Join Type": "Inner",
+     "Startup Cost": 4.6,
+     "Total Cost": 26.74,
+     "Plan Rows": 4,
+     "Plan Width": 56,
+     "Inner Unique": false,
+     "Plans": [
+      {
+       "Node Type": "Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Scan Direction": "Forward",
+       "Index Name": "users_pkey",
+       "Relation Name": "users",
+       "Alias": "u",
+       "Startup Cost": 0.28,
+       "Total Cost": 8.3,
+       "Plan Rows": 1,
+       "Plan Width": 35,
+       "Index Cond": "(id = 3)"
+      },
+      {
+       "Node Type": "Bitmap Heap Scan",
+       "Parent Relationship": "Inner",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Relation Name": "orders",
+       "Alias": "o",
+       "Startup Cost": 4.32,
+       "Total Cost": 18.4,
+       "Plan Rows": 4,
+       "Plan Width": 21,
+       "Recheck Cond": "(user_id = 3)",
+       "Plans": [
+        {
+         "Node Type": "Bitmap Index Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Index Name": "idx_orders_user",
+         "Startup Cost": 0,
+         "Total Cost": 4.32,
+         "Plan Rows": 4,
+         "Plan Width": 0,
+         "Index Cond": "(user_id = 3)"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "join_hash": [
+   {
+    "Plan": {
+     "Node Type": "Hash Join",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Join Type": "Inner",
+     "Startup Cost": 247.07,
+     "Total Cost": 1328.12,
+     "Plan Rows": 20000,
+     "Plan Width": 10,
+     "Inner Unique": true,
+     "Hash Cond": "(o.user_id = u.id)",
+     "Plans": [
+      {
+       "Node Type": "Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Scan Direction": "Forward",
+       "Index Name": "idx_orders_user",
+       "Relation Name": "orders",
+       "Alias": "o",
+       "Startup Cost": 0.29,
+       "Total Cost": 1028.8,
+       "Plan Rows": 20000,
+       "Plan Width": 8
+      },
+      {
+       "Node Type": "Hash",
+       "Parent Relationship": "Inner",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 184.28,
+       "Total Cost": 184.28,
+       "Plan Rows": 5000,
+       "Plan Width": 10,
+       "Plans": [
+        {
+         "Node Type": "Index Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Scan Direction": "Forward",
+         "Index Name": "users_pkey",
+         "Relation Name": "users",
+         "Alias": "u",
+         "Startup Cost": 0.28,
+         "Total Cost": 184.28,
+         "Plan Rows": 5000,
+         "Plan Width": 10
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "group_by": [
+   {
+    "Plan": {
+     "Node Type": "Aggregate",
+     "Strategy": "Hashed",
+     "Partial Mode": "Simple",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Startup Cost": 705.29,
+     "Total Cost": 705.31,
+     "Plan Rows": 2,
+     "Plan Width": 13,
+     "Group Key": [
+      "status"
+     ],
+     "Planned Partitions": 0,
+     "Plans": [
+      {
+       "Node Type": "Bitmap Heap Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Relation Name": "orders",
+       "Alias": "orders",
+       "Startup Cost": 257.29,
+       "Total Cost": 605.29,
+       "Plan Rows": 20000,
+       "Plan Width": 5,
+       "Plans": [
+        {
+         "Node Type": "Bitmap Index Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Index Name": "idx_orders_user",
+         "Startup Cost": 0,
+         "Total Cost": 252.29,
+         "Plan Rows": 20000,
+         "Plan Width": 0
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "scalar_subquery": [
+   {
+    "Plan": {
+     "Node Type": "Index Only Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Scan Direction": "Forward",
+     "Index Name": "users_pkey",
+     "Relation Name": "users",
+     "Alias": "u",
+     "Startup Cost": 0.28,
+     "Total Cost": 82.02,
+     "Plan Rows": 4,
+     "Plan Width": 12,
+     "Index Cond": "(id < 5)",
+     "Plans": [
+      {
+       "Node Type": "Aggregate",
+       "Strategy": "Plain",
+       "Partial Mode": "Simple",
+       "Parent Relationship": "SubPlan",
+       "Subplan Name": "SubPlan 1",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 18.41,
+       "Total Cost": 18.42,
+       "Plan Rows": 1,
+       "Plan Width": 8,
+       "Plans": [
+        {
+         "Node Type": "Bitmap Heap Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Relation Name": "orders",
+         "Alias": "o",
+         "Startup Cost": 4.32,
+         "Total Cost": 18.4,
+         "Plan Rows": 4,
+         "Plan Width": 0,
+         "Recheck Cond": "(user_id = u.id)",
+         "Plans": [
+          {
+           "Node Type": "Bitmap Index Scan",
+           "Parent Relationship": "Outer",
+           "Parallel Aware": false,
+           "Async Capable": false,
+           "Index Name": "idx_orders_user",
+           "Startup Cost": 0,
+           "Total Cost": 4.32,
+           "Plan Rows": 4,
+           "Plan Width": 0,
+           "Index Cond": "(user_id = u.id)"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "init_plan": [
+   {
+    "Plan": {
+     "Node Type": "Seq Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "users",
+     "Alias": "users",
+     "Startup Cost": 20000000104.51,
+     "Total Cost": 20000000209.01,
+     "Plan Rows": 56,
+     "Plan Width": 35,
+     "Filter": "(age = (InitPlan 1).col1)",
+     "Plans": [
+      {
+       "Node Type": "Aggregate",
+       "Strategy": "Plain",
+       "Partial Mode": "Simple",
+       "Parent Relationship": "InitPlan",
+       "Subplan Name": "InitPlan 1",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 10000000104.5,
+       "Total Cost": 10000000104.51,
+       "Plan Rows": 1,
+       "Plan Width": 4,
+       "Plans": [
+        {
+         "Node Type": "Seq Scan",
+         "Parent Relationship": "Outer",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Relation Name": "users",
+         "Alias": "users_1",
+         "Startup Cost": 10000000000,
+         "Total Cost": 10000000092,
+         "Plan Rows": 5000,
+         "Plan Width": 4
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "cte": [
+   {
+    "Plan": {
+     "Node Type": "CTE Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "CTE Name": "big",
+     "Alias": "big",
+     "Startup Cost": 10000000398,
+     "Total Cost": 10000000441.51,
+     "Plan Rows": 193,
+     "Plan Width": 76,
+     "Filter": "(status = 'open'::text)",
+     "Plans": [
+      {
+       "Node Type": "Seq Scan",
+       "Parent Relationship": "InitPlan",
+       "Subplan Name": "CTE big",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Relation Name": "orders",
+       "Alias": "orders",
+       "Startup Cost": 10000000000,
+       "Total Cost": 10000000398,
+       "Plan Rows": 1934,
+       "Plan Width": 21,
+       "Filter": "(total > '900'::numeric)"
+      }
+     ]
+    }
+   }
+  ],
+  "union": [
+   {
+    "Plan": {
+     "Node Type": "Unique",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Startup Cost": 0.58,
+     "Total Cost": 1525.59,
+     "Plan Rows": 25000,
+     "Plan Width": 4,
+     "Plans": [
+      {
+       "Node Type": "Merge Append",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 0.58,
+       "Total Cost": 1463.09,
+       "Plan Rows": 25000,
+       "Plan Width": 4,
+       "Sort Key": [
+        "users.id"
+       ],
+       "Subplans Removed": 0,
+       "Plans": [
+        {
+         "Node Type": "Index Only Scan",
+         "Parent Relationship": "Member",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Scan Direction": "Forward",
+         "Index Name": "users_pkey",
+         "Relation Name": "users",
+         "Alias": "users",
+         "Startup Cost": 0.28,
+         "Total Cost": 184.28,
+         "Plan Rows": 5000,
+         "Plan Width": 4
+        },
+        {
+         "Node Type": "Index Only Scan",
+         "Parent Relationship": "Member",
+         "Parallel Aware": false,
+         "Async Capable": false,
+         "Scan Direction": "Forward",
+         "Index Name": "idx_orders_user",
+         "Relation Name": "orders",
+         "Alias": "orders",
+         "Startup Cost": 0.29,
+         "Total Cost": 1028.8,
+         "Plan Rows": 20000,
+         "Plan Width": 4
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "in_list": [
+   {
+    "Plan": {
+     "Node Type": "Bitmap Heap Scan",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 12.96,
+     "Total Cost": 50.87,
+     "Plan Rows": 12,
+     "Plan Width": 21,
+     "Recheck Cond": "(user_id = ANY ('{1,2,3}'::integer[]))",
+     "Plans": [
+      {
+       "Node Type": "Bitmap Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Index Name": "idx_orders_user",
+       "Startup Cost": 0,
+       "Total Cost": 12.95,
+       "Plan Rows": 12,
+       "Plan Width": 0,
+       "Index Cond": "(user_id = ANY ('{1,2,3}'::integer[]))"
+      }
+     ]
+    }
+   }
+  ],
+  "delete": [
+   {
+    "Plan": {
+     "Node Type": "ModifyTable",
+     "Operation": "Delete",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "orders",
+     "Alias": "orders",
+     "Startup Cost": 0.29,
+     "Total Cost": 8.3,
+     "Plan Rows": 0,
+     "Plan Width": 0,
+     "Plans": [
+      {
+       "Node Type": "Index Scan",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Scan Direction": "Forward",
+       "Index Name": "orders_pkey",
+       "Relation Name": "orders",
+       "Alias": "orders",
+       "Startup Cost": 0.29,
+       "Total Cost": 8.3,
+       "Plan Rows": 1,
+       "Plan Width": 6,
+       "Index Cond": "(id = 5)"
+      }
+     ]
+    }
+   }
+  ],
+  "insert": [
+   {
+    "Plan": {
+     "Node Type": "ModifyTable",
+     "Operation": "Insert",
+     "Parallel Aware": false,
+     "Async Capable": false,
+     "Relation Name": "users",
+     "Alias": "users",
+     "Startup Cost": 0,
+     "Total Cost": 0.01,
+     "Plan Rows": 0,
+     "Plan Width": 0,
+     "Plans": [
+      {
+       "Node Type": "Result",
+       "Parent Relationship": "Outer",
+       "Parallel Aware": false,
+       "Async Capable": false,
+       "Startup Cost": 0,
+       "Total Cost": 0.01,
+       "Plan Rows": 1,
+       "Plan Width": 72
+      }
+     ]
+    }
+   }
+  ]
+ }
+}
