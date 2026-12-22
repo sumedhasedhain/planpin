@@ -101,7 +101,7 @@ def test_failing_query_does_not_stop_the_others(shop: Path) -> None:
 def connect(driver: str) -> Any:
     module = pytest.importorskip(driver, exc_type=ImportError)
     url = urlsplit(os.environ[URL_ENV])
-    name = "dbname" if driver == "psycopg2" else "database"
+    name = "database" if driver == "pg8000.dbapi" else "dbname"
     return module.connect(
         user=url.username,
         host=url.hostname,
@@ -111,7 +111,7 @@ def connect(driver: str) -> Any:
     )
 
 
-DRIVERS = ["pg8000.dbapi", "psycopg2"]
+DRIVERS = ["pg8000.dbapi", "psycopg", "psycopg2"]
 
 
 @pytest.fixture(params=DRIVERS)

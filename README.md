@@ -27,7 +27,7 @@ It is for back-end teams that keep SQL in files or send it through an ORM.
 | Database | Status |
 | --- | --- |
 | SQLite 3.24 or newer | Tested on real databases with SQLite 3.50.4, and against plans recorded from 3.28, 3.35, 3.39, 3.45 and 3.54 |
-| PostgreSQL | **Experimental.** The plan reader is tested against plans recorded from PostgreSQL 16, 17 and 19. The live connection has only been run against [PGlite](https://pglite.dev), which is PostgreSQL compiled to WebAssembly, and **never against a regular PostgreSQL server** |
+| PostgreSQL | **Experimental.** Everything here, the recorded plans of versions 16, 17 and 19 as well as the live connection, comes from [PGlite](https://pglite.dev), which is PostgreSQL compiled to WebAssembly. The author has **not run it against a regular PostgreSQL server**; the CI workflow has a job that does |
 
 ## Quick start
 
@@ -88,16 +88,20 @@ missing snapshot or a query the database rejects, and 2 for a setup problem.
 
 ### What fails and what only warns
 
-| Fails (regression) | Reported, but passes |
+A change passes only if the two plans and the index definitions show that no more rows are read.
+If they show the opposite, planpin reports a `regression`. If they do not show it either way, it
+reports `cannot tell`. Both fail.
+
+| | Examples |
 | --- | --- |
-| An index search became a scan of the table, a scan of a whole index, or a temporary index built on every run | Another index serves the same columns, or the planner prefers another index while the old one still exists |
-| A new full scan of a table | An index no longer covers the query |
-| A new sort, or a sort that an index used to shorten | An index scan of everything became a table scan of everything |
-| A dropped or redefined index leaves only a search by other or fewer columns | Join method, join order and other plan steps changed |
-| An index narrows the search by fewer columns than before | The plan got better |
+| **regression** (fails) | An index search became a scan of the table or of a whole index, or a temporary index is built on every run. A partial index was dropped or lost its `WHERE`. A search is narrowed by fewer columns. A table is scanned that was not read before. A new sort, or one that an index used to shorten |
+| **cannot tell** (fails) | Another index is chosen that does not narrow by all the old columns. Join method, join order or nesting changed. A subquery became correlated. The order of reading changed in a query that may stop early (`LIMIT`, `EXISTS`, `min()`, `max()`). planpin does not know a step |
+| **warning** (passes) | Another index narrows by the same columns and more. An index no longer covers the query. Everything was read before and still is. A search and a small sort replaced a walk through a whole index. A column was renamed together with its index |
+| **improvement** (passes) | An index is used where everything was read before |
 
 These are judgements about the shape of a plan, not measurements. A full scan of a ten-row table is
-fine; accept it with `update`.
+fine; accept it with `update`. A test changes the indexes under random queries on SQLite and counts
+the virtual machine steps before and after, to check that nothing that passes does much more work.
 
 ### pytest
 
@@ -112,8 +116,9 @@ def test_order_page(planpin, db):  # db: a sqlite3 connection
 ```
 
 `check` only explains the statement. `watch` lets your code run its statements as usual and
-explains each one afterwards. PostgreSQL connections (psycopg, psycopg2, pg8000) are accepted too,
-but only pg8000 has been tried. Run `pytest --planpin-update` to record. Snapshots go to
+explains each one afterwards, compared with the snapshot of the same text. PostgreSQL connections
+of psycopg 3, psycopg2 and pg8000 work too (tried on PGlite); psycopg2 sends everything in a way
+that allows several statements, so there planpin refuses any text with a semicolon in it. Run `pytest --planpin-update` to record. Snapshots go to
 `tests/plans`; set `planpin_snapshots` in the pytest configuration to change that. Regressions fail
 the test; other changes raise a `PlanChangeWarning`.
 
@@ -169,12 +174,21 @@ is sorted. Costs, row estimates, numbering and constants are dropped. Wording th
 SQLite versions is mapped to the same plan. See [docs/architecture.md](docs/architecture.md) and
 [docs/plan-normalisation.md](docs/plan-normalisation.md).
 
-Your queries are never executed by `check`, `update` or `show`; only a single
-`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`, `VALUES` or `WITH` statement is accepted
+Your queries are never executed by `check`, `update` or `show`. On PostgreSQL the server enforces
+that as well: planpin explains in a read-only transaction that is always rolled back, and a request
+carries one statement only. What is still possible is listed in [SECURITY.md](SECURITY.md). Only a
+single `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`, `VALUES` or `WITH` statement is accepted
 and it always runs behind `EXPLAIN`, without `ANALYZE`.
 
 ## Limits
 
+- **Triggers and foreign keys.** `EXPLAIN` does not show the queries that triggers run, nor the
+  lookups for foreign keys on PostgreSQL, so losing an index there goes unnoticed. SQLite shows
+  foreign key lookups only while `PRAGMA foreign_keys = ON`; put that line in the schema file if
+  your application uses it. planpin prints a note when a statement writes to such a table.
+- **PostgreSQL runs some functions while planning.** Functions declared `IMMUTABLE` are evaluated
+  for `EXPLAIN`, too. See [SECURITY.md](SECURITY.md).
+- Expect a few false alarms. `cannot tell` also appears for changes that turn out harmless.
 - A plan depends on the schema, statistics and database version. planpin sees the plan for *its*
   database, not for production. It catches lost indexes well and misjudged statistics poorly.
 - Planners change between versions. planpin says so when the version differs from the snapshot's,
@@ -189,8 +203,8 @@ and it always runs behind `EXPLAIN`, without `ANALYZE`.
 ## Alternatives
 
 - [RegreSQL](https://github.com/boringSQL/regresql) (Go, PostgreSQL only) is the closest and does
-  more there: it compares query *results*, cost and buffer baselines, and flags sequential scans.
-  Choose it for a PostgreSQL project that wants all of that.
+  more there: it compares query *results*, stores baselines of cost and buffers, tracks changes in
+  `EXPLAIN` plans, and flags sequential scans. Choose it for a PostgreSQL project that wants that.
 - [pg_plan_guard](https://pgxn.org/dist/pg_plan_guard/) (PostgreSQL 19 extension) keeps approved
   plans inside the server and reports drift.
 - [sqlc vet](https://docs.sqlc.dev/en/latest/howto/vet.html) checks rules you write against

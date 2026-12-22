@@ -128,7 +128,7 @@ class _Normaliser:
         if match := _SORT.fullmatch(text):
             if not match["part"]:
                 return Node(p.SORT, detail=match["what"])
-            # "RIGHT PART OF", used until 3.4x, does not say how many columns are left.
+            # "RIGHT PART OF", used up to 3.45 at least, does not say how many columns are left.
             number = "1" if "TERM OF" in match["part"] else re.sub(r"\D", "", match["part"])
             left = (f"last {number}",) if number else ()
             return Node(p.PARTIAL_SORT, terms=left, detail=match["what"])

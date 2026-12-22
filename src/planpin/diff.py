@@ -552,7 +552,17 @@ def _sort_findings(old: Plan, new: Plan, context: _Context) -> list[Finding]:
         name = f"for {detail}" if sqlite else f"by {detail}"
         findings.append(Finding(IMPROVEMENT, f"the {what} {name} is no longer needed"))
 
+    partial = [
+        sum(n for (kind, _), n in _sorts(x).items() if kind == p.PARTIAL_SORT) for x in (old, new)
+    ]
     left_before, left_after = _left_to_sort(old), _left_to_sort(new)
+    unknown = partial[0] == partial[1] and partial != [len(left_before), len(left_after)]
+    if unknown and (
+        not context.same_sql or context.old_indexes != p.used_indexes(new, context.catalog)
+    ):
+        title = "an index may deliver less of the sort order than before"
+        note = "This version of SQLite does not say how many columns are left to sort."
+        findings.append(Finding(UNCLEAR, title, (note,)))
     if len(left_before) == len(left_after) and left_before != left_after:
         more = any(b > a for a, b in zip(left_before, left_after, strict=True))
         title = f"an index delivers {'less' if more else 'more'} of the sort order than before"

@@ -337,3 +337,14 @@ def test_postgres_sort_feeding_a_merge_join_belongs_to_the_join() -> None:
         (WARNING, "new sort by a.id, which feeds a merge join"),
     ]
     assert compare((scan,), (sort,), "postgres")[0].title == "new sort by a.id"
+
+
+def test_partial_sort_of_unknown_size() -> None:
+    """Older SQLite prints "RIGHT PART OF ORDER BY" however many columns are left."""
+    plan = (Node(p.INDEX_SCAN, "t", "", "i"), Node(p.PARTIAL_SORT, detail="ORDER BY"))
+    wide, narrow = (IndexDef("t", f"({', '.join(c)})", c) for c in (("a", "b"), ("a",)))
+    old_indexes = {"i": wide}
+    same, changed = Catalog(indexes={"i": wide}), Catalog(indexes={"i": narrow})
+    assert compare(plan, plan, "sqlite", same, old_indexes=old_indexes) == []
+    findings = compare(plan, plan, "sqlite", changed, old_indexes=old_indexes)
+    assert (UNCLEAR, "an index may deliver less of the sort order than before") in titles(findings)
