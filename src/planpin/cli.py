@@ -2,9 +2,11 @@
 
 import argparse
 import io
+import json
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__, project, snapshot
@@ -36,17 +38,38 @@ def _parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--strict", action="store_true", help="fail on every change, even harmless ones"
             )
+            command.add_argument(
+                "--json", action="store_true", help="write the check results as JSON"
+            )
     return parser
 
 
-def _check(config: project.Config, names: Sequence[str], strict: bool) -> int:
+def _check(config: project.Config, names: Sequence[str], strict: bool, as_json: bool) -> int:
     results = project.check(config, names)
+    stale = [] if names else project.orphans(config)
+    counts = Counter(result.status for result in results)
+    failed = any(result.failed or (strict and result.status != snapshot.OK) for result in results)
+    if as_json:
+        statuses = (snapshot.OK, snapshot.CHANGED, snapshot.FAILED, snapshot.NEW, snapshot.ERROR)
+        report = {
+            "results": [asdict(result) for result in results],
+            "counts": {status: counts[status] for status in statuses},
+            "orphans": [path.name for path in stale],
+            "failed": failed,
+        }
+        print(json.dumps(report))
+    else:
+        _print_check(results, stale, counts)
+    return 1 if failed else 0
+
+
+def _print_check(
+    results: Sequence[snapshot.Result], stale: list[Path], counts: Counter[str]
+) -> None:
     for result in results:
         print("\n".join(snapshot.report(result)))
-    stale = [] if names else project.orphans(config)
     for path in stale:
         print(printable(f"note: {path.name} belongs to no query; 'planpin update' removes it."))
-    counts = Counter(result.status for result in results)
     print(
         f"\nchecked {len(results)}: {counts[snapshot.OK]} ok, {counts[snapshot.CHANGED]} changed "
         f"without regression, {counts[snapshot.FAILED]} failed, {counts[snapshot.NEW]} without "
@@ -54,8 +77,6 @@ def _check(config: project.Config, names: Sequence[str], strict: bool) -> int:
     )
     if counts[snapshot.FAILED] or counts[snapshot.CHANGED] or counts[snapshot.NEW]:
         print("If a change is intended, run 'planpin update' and commit the snapshots.")
-    failed = any(result.failed or (strict and result.status != snapshot.OK) for result in results)
-    return 1 if failed else 0
 
 
 def _update(config: project.Config, names: Sequence[str]) -> int:
@@ -90,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = project.load_config(args.config)
         if args.command == "check":
-            return _check(config, args.names, args.strict)
+            return _check(config, args.names, args.strict, args.json)
         if args.command == "update":
             return _update(config, args.names)
         return _show(config, args.names)

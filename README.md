@@ -86,6 +86,18 @@ ORDER BY placed_on DESC;
 Commit the `plans` folder. `check` exits with 0 when nothing got worse, 1 for a regression, a
 missing snapshot or a query the database rejects, and 2 for a setup problem.
 
+For scripts, `python -m planpin check --json` writes one JSON object to standard output:
+
+- `results` lists each query's `name`, `where` (file and line), `status`, `findings` (each with
+  `severity`, `title` and `details`) and `notes`.
+- `counts` gives the number of queries in each status: `ok`, `changed`, `failed`, `new` (no
+  snapshot) and `error` (could not plan).
+- `orphans` lists snapshot filenames with no query. It is empty when checking selected queries.
+- `failed` is true for exit code 1. With `--strict`, a `changed` result also fails the check.
+
+Exit codes are the same as for text output. On a usage or setup error (exit code 2), read
+standard error instead; there is no JSON report.
+
 ### What fails and what only warns
 
 A change passes only if the two plans and the index definitions show that no more rows are read.

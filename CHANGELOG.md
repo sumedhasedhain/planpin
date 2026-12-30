@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `planpin check --json` reports results and findings for other tools.
+
 ## 0.1.0
 
 First version.

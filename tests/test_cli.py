@@ -60,6 +60,63 @@ def test_whole_workflow(project_dir: Path, capsys: Capsys) -> None:
     assert run(project_dir, "check") == 0
 
 
+def test_json_check(project_dir: Path, capsys: Capsys) -> None:
+    assert run(project_dir, "check", "--json") == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["failed"] is True
+    assert report["counts"] == {"ok": 0, "changed": 0, "failed": 0, "new": 2, "error": 0}
+
+    run(project_dir, "update")
+    (project_dir / "plans" / "gone.json").write_text("{}")
+    capsys.readouterr()
+    assert run(project_dir, "check", "by_id", "--json") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["orphans"] == []
+    assert report["results"] == [
+        {
+            "name": "by_id",
+            "where": "queries/orders.sql:4",
+            "status": "ok",
+            "findings": [],
+            "notes": [],
+        }
+    ]
+
+    replace(project_dir / "schema.sql", "CREATE INDEX idx_customer", "-- CREATE INDEX")
+    assert run(project_dir, "check", "--json") == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["orphans"] == ["gone.json"]
+    assert report["counts"]["failed"] == report["counts"]["ok"] == 1
+    finding = report["results"][0]["findings"][0]
+    assert finding["severity"] == "regression"
+    assert "index idx_customer is no longer used" in finding["title"]
+    assert any("does not exist" in line for line in finding["details"])
+
+
+def test_json_strict(project_dir: Path, capsys: Capsys) -> None:
+    run(project_dir, "update")
+    replace(project_dir / "schema.sql", "INDEX idx_customer", "INDEX idx_renamed")
+    capsys.readouterr()
+    assert run(project_dir, "check", "--json") == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["failed"] is False
+    assert report["counts"]["changed"] == 1
+    assert run(project_dir, "check", "--strict", "--json") == 1
+    assert json.loads(capsys.readouterr().out) == {**report, "failed": True}
+
+
+def test_json_errors(project_dir: Path, capsys: Capsys) -> None:
+    replace(project_dir / "queries" / "orders.sql", "o.day", "o.unknown")
+    assert run(project_dir, "check", "--json") == 1
+    result = json.loads(capsys.readouterr().out)["results"][0]
+    assert result["status"] == "error"
+    assert "no such column" in result["notes"][0]
+    assert run(project_dir, "check", "missing", "--json") == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert "no query named" in output.err
+
+
 def test_harmless_change_passes_unless_strict(project_dir: Path, capsys: Capsys) -> None:
     run(project_dir, "update")
     replace(project_dir / "schema.sql", "INDEX idx_customer", "INDEX idx_renamed")
