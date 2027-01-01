@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.3",
-    "@electric-sql/pglite-socket": "0.3.4",
+    "@electric-sql/pglite-socket": "0.3.5",
     "pglite-16": "npm:@electric-sql/pglite@0.2.17",
     "pglite-17": "npm:@electric-sql/pglite@0.3.15",
     "sqljs-1.0.0": "npm:sql.js@1.0.0",
